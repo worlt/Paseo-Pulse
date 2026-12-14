@@ -15,6 +15,7 @@ const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.p
 const withAndroidSavedState = require("./modules/paseo-saved-state/app.plugin");
 const { getNativeReleaseVersion } = require("./native-release-version");
 const appVariant = process.env.APP_VARIANT ?? "production";
+const isPulse = appVariant === "pulse";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
 const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
@@ -52,7 +53,7 @@ const buildProfile = isFdroidBuild
         [
           "expo-notifications",
           {
-            icon: "./assets/images/notification-icon.png",
+            icon: isPulse ? "./pulse/notification.png" : "./assets/images/notification-icon.png",
             color: "#20744A",
           },
         ],
@@ -74,6 +75,7 @@ function resolveSecretFile(params) {
 }
 
 const variants = {
+  pulse: require("./pulse/variant"),
   production: {
     name: "Paseo",
     packageId: "sh.paseo",
@@ -100,17 +102,25 @@ const variants = {
   },
 };
 
-const variant = variants[appVariant] ?? variants.production;
+if (!Object.hasOwn(variants, appVariant)) {
+  throw new Error("Unsupported APP_VARIANT. Choose production, development or pulse.");
+}
+if (isPulse && isFdroidBuild) {
+  throw new Error("Pulse requires the standard Android build profile.");
+}
+const variant = variants[appVariant];
 const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
 
 export default {
   expo: {
     name: variant.name,
-    slug: "voice-mobile",
-    version: nativeReleaseVersion.appVersion,
+    slug: isPulse ? "paseo-pulse" : "voice-mobile",
+    version: isPulse
+      ? `${nativeReleaseVersion.appVersion}-pulse.${variant.versionCode}`
+      : nativeReleaseVersion.appVersion,
     orientation: "default",
-    icon: "./assets/images/icon.png",
-    scheme: "paseo",
+    icon: variant.icon ?? "./assets/images/icon.png",
+    scheme: variant.scheme ?? "paseo",
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
     ios: {
@@ -127,7 +137,7 @@ export default {
       buildNumber: nativeReleaseVersion.iosBuildNumber,
     },
     android: {
-      adaptiveIcon: {
+      adaptiveIcon: variant.adaptiveIcon ?? {
         backgroundColor: "#000000",
         foregroundImage: "./assets/images/android-icon-foreground.png",
         monochromeImage: "./assets/images/android-icon-monochrome.png",
@@ -139,7 +149,7 @@ export default {
       usesCleartextTraffic: true,
       permissions: buildProfile.androidPermissions,
       package: variant.packageId,
-      versionCode: nativeReleaseVersion.androidVersionCode,
+      versionCode: variant.versionCode ?? nativeReleaseVersion.androidVersionCode,
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
     },
     web: {
@@ -152,6 +162,7 @@ export default {
     plugins: [
       "./modules/paseo-hardware-keyboard/app.plugin",
       "expo-router",
+      ...(isPulse ? [["expo-dev-client", { addGeneratedScheme: false }]] : []),
       withPasteInput,
       withAndroidScroll,
       withAndroidDisplayMetrics,
@@ -164,7 +175,7 @@ export default {
       [
         "expo-splash-screen",
         {
-          image: "./assets/images/splash-icon.png",
+          image: isPulse ? "./pulse/icon.png" : "./assets/images/splash-icon.png",
           imageWidth: 200,
           resizeMode: "contain",
           backgroundColor: "#ffffff",
@@ -213,10 +224,12 @@ export default {
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
       router: {},
-      eas: {
-        projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
-      },
+      eas: isPulse
+        ? undefined
+        : {
+            projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
+          },
     },
-    owner: "getpaseo",
+    owner: isPulse ? undefined : "getpaseo",
   },
 };
