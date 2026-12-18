@@ -1,10 +1,22 @@
-# Paseo Pulse
+<div align="center">
+  <img src="assets/pulse-icon.png" alt="Paseo Pulse 图标" width="128" height="128" />
+  <h1>Paseo Pulse</h1>
+  <p><strong>基于 Paseo 独立维护的 Android 版本，专注于移动端会话、同步与通知体验。</strong></p>
+  <p>
+    <img alt="Android 10 及以上" src="https://img.shields.io/badge/Android-API%2029%2B-3DDC84?logo=android&logoColor=white" />
+    <img alt="Android ARM64" src="https://img.shields.io/badge/ABI-arm64--v8a-007396" />
+    <img alt="Paseo 核心版本 0.21.3" src="https://img.shields.io/badge/Paseo-core%200.21.3-4158D0" />
+    <img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-blue?logo=apache" />
+    <img alt="最新发布版本" src="https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release" />
+  </p>
+  <p><a href="README.zh-CN.md">简体中文</a> · <a href="README.md">English</a></p>
+  <p>
+    <a href="https://github.com/worlt/Paseo-Pulse/releases/latest">下载 Android APK</a> ·
+    <a href="https://github.com/getpaseo/paseo">Paseo 上游项目</a>
+  </p>
+</div>
 
-**基于 Paseo 独立维护的 Android 版本，重点改善移动端会话、同步与通知体验。**
-
-[English](README.md) · [下载最新版本](https://github.com/worlt/Paseo-Pulse/releases/latest) · [Paseo 上游项目](https://github.com/getpaseo/paseo)
-
-![Android ARM64](https://img.shields.io/badge/Android-ARM64-3DDC84?logo=android&logoColor=white) ![Latest release](https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release)
+<hr />
 
 ## 项目介绍
 
