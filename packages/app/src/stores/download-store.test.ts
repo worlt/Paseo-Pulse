@@ -1,0 +1,408 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindLan, confirmLan, reconcileLan } from "@/runtime/pulse-network";
+import { defaultHostAppearance } from "@/hosts/appearance";
+import { i18n } from "@/i18n/i18next";
+import {
+  MAX_SESSION_DOWNLOAD_BYTES,
+  useDownloadStore,
+  type Download,
+  type DownloadedBytes,
+} from "@/stores/download-store";
+import type {
+  DirectTcpHostConnection,
+  HostProfile,
+  RelayHostConnection,
+} from "@/types/host-connection";
+
+const FILE_BYTES = new TextEncoder().encode("relay download payload");
+const pulse = vi.hoisted(() => ({ isPulseAndroid: false }));
+const nativeFetch = vi.hoisted(() => vi.fn());
+vi.mock("expo/fetch", () => ({ fetch: nativeFetch }));
+vi.mock("@/constants/build-profile", () => pulse);
+vi.mock("@/runtime/pulse-network-native", () => ({
+  pulseNetwork: () => ({ networkFor: () => "wifi" }),
+}));
+
+describe("Pulse Android downloads", () => {
+  const lan = { type: "directTcp" as const, id: "lan", endpoint: "10.1.2.3:6767" };
+  beforeEach(() => {
+    pulse.isPulseAndroid = true;
+    nativeFetch.mockReset();
+  });
+  afterEach(() => {
+    pulse.isPulseAndroid = false;
+    reconcileLan([]);
+  });
+
+  it.each(["lan", null, "unknown"])(
+    "refuses an unapproved or missing active target %s before requesting a token",
+    async (activeConnectionId) => {
+      const token = createTokenRequest();
+      const reader = createFileReader(async () => ({
+        bytes: FILE_BYTES,
+        size: FILE_BYTES.byteLength,
+      }));
+      expect(
+        await startDownload({ profile: profileWith([lan]), activeConnectionId, token, reader }),
+      ).toMatchObject({ status: "error" });
+      expect(token.requested).toEqual([]);
+      expect(reader.requested).toEqual([]);
+      expect(nativeFetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the approved session without creating an HTTP token or following redirects", async () => {
+    bindLan((await confirmLan(lan.endpoint, async () => true))!, "srv_remote");
+    const token = createTokenRequest();
+    const saver = createFileSaver();
+    const input = { profile: profileWith([lan]), activeConnectionId: lan.id, token, saver };
+    expect(await startDownload(input)).toMatchObject({ status: "complete" });
+    const reader = createFileReader(async () => ({
+      bytes: FILE_BYTES,
+      size: MAX_SESSION_DOWNLOAD_BYTES + 1,
+    }));
+    expect(await startDownload({ ...input, reader })).toMatchObject({ status: "error" });
+    expect(saver.savedFiles).toHaveLength(1);
+    expect(token.requested).toEqual([]);
+    expect(nativeFetch).not.toHaveBeenCalled();
+  });
+
+  it("drops a late download token after the active connection changed", async () => {
+    let current = true;
+    const token = createTokenRequest();
+    const request = token.request;
+    token.request = async (path) => {
+      current = false;
+      return request(path);
+    };
+    const result = await startDownload({
+      profile: profileWith([{ ...lan, useTls: true }]),
+      activeConnectionId: lan.id,
+      token,
+      isCurrentConnection: () => current,
+    });
+    expect(token.requested).toHaveLength(1);
+    expect(result?.status).toBe("error");
+    expect(nativeFetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["http://other.invalid/", "https://other.invalid/"])(
+    "refuses TLS download redirect to %s",
+    async (location) => {
+      nativeFetch.mockResolvedValueOnce(Response.redirect(location));
+      const result = await startDownload({
+        profile: profileWith([{ ...lan, useTls: true }]),
+        activeConnectionId: lan.id,
+      });
+      expect(result?.status).toBe("error");
+      expect(nativeFetch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^https:/), {
+        redirect: "error",
+      });
+      expect(result?.message).not.toContain("token=");
+    },
+  );
+});
+const FILE_PATH = "reports/données été.bin";
+const FILE_NAME = "données été.bin";
+const MIME_TYPE = "application/octet-stream";
+
+const relayConnection: RelayHostConnection = {
+  id: "relay:relay.paseo.sh:443",
+  type: "relay",
+  relayEndpoint: "relay.paseo.sh:443",
+  daemonPublicKeyB64: "cHVibGljLWtleQ==",
+};
+
+// The #3753 shape: the relay hostname stored as a directTcp entry that nothing can reach.
+const staleTcpConnection: DirectTcpHostConnection = {
+  id: "direct:relay.paseo.sh:443",
+  type: "directTcp",
+  endpoint: "relay.paseo.sh:443",
+};
+
+const localTcpConnection: DirectTcpHostConnection = {
+  id: "direct:localhost:6767",
+  type: "directTcp",
+  endpoint: "localhost:6767",
+};
+
+function profileWith(connections: HostProfile["connections"]): HostProfile {
+  return {
+    serverId: "srv_remote",
+    label: "Remote",
+    appearance: defaultHostAppearance(),
+    lifecycle: {},
+    connections,
+    preferredConnectionId: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+function createTokenRequest(size: number | null = FILE_BYTES.byteLength) {
+  const requested: string[] = [];
+  return {
+    requested,
+    request: async (path: string) => {
+      requested.push(path);
+      return { token: "tok", fileName: FILE_NAME, mimeType: MIME_TYPE, size, error: null };
+    },
+  };
+}
+
+function createFileReader(read: () => Promise<{ bytes: Uint8Array; size: number }>) {
+  const requested: string[] = [];
+  return {
+    requested,
+    read: async (path: string) => {
+      requested.push(path);
+      return read();
+    },
+  };
+}
+
+function createFileSaver() {
+  const savedFiles: DownloadedBytes[] = [];
+  return {
+    savedFiles,
+    save: async (file: DownloadedBytes) => {
+      savedFiles.push(file);
+      return null;
+    },
+  };
+}
+
+interface StartInput {
+  isCurrentConnection?: () => boolean;
+  profile: HostProfile;
+  activeConnectionId: string | null;
+  token?: ReturnType<typeof createTokenRequest>;
+  reader?: ReturnType<typeof createFileReader>;
+  saver?: ReturnType<typeof createFileSaver>;
+  fetchFile?: typeof fetch;
+}
+
+async function startDownload(input: StartInput): Promise<Download | undefined> {
+  const token = input.token ?? createTokenRequest();
+  const reader =
+    input.reader ??
+    createFileReader(async () => ({ bytes: FILE_BYTES, size: FILE_BYTES.byteLength }));
+  const saver = input.saver ?? createFileSaver();
+  await useDownloadStore.getState().startDownload({
+    serverId: "srv_remote",
+    scopeId: "workspace-1",
+    fileName: FILE_NAME,
+    path: FILE_PATH,
+    daemonProfile: input.profile,
+    activeConnectionId: input.activeConnectionId,
+    isCurrentConnection: input.isCurrentConnection ?? (() => true),
+    requestFileDownloadToken: token.request,
+    readFile: reader.read,
+    saveFile: saver.save,
+    fetchFile: input.fetchFile ?? (async () => new Response(FILE_BYTES)),
+  });
+  const { activeDownloadId, downloads } = useDownloadStore.getState();
+  return activeDownloadId ? downloads.get(activeDownloadId) : undefined;
+}
+
+describe("download store transport selection", () => {
+  beforeEach(() => {
+    useDownloadStore.setState({ downloads: new Map(), activeDownloadId: null });
+  });
+
+  it("downloads over the session when the active connection is the relay", async () => {
+    const token = createTokenRequest();
+    const reader = createFileReader(async () => ({
+      bytes: FILE_BYTES,
+      size: FILE_BYTES.byteLength,
+    }));
+    const saver = createFileSaver();
+
+    const download = await startDownload({
+      profile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      token,
+      reader,
+      saver,
+    });
+
+    expect(download).toMatchObject({ fileName: FILE_NAME, status: "complete" });
+    expect(token.requested).toEqual([FILE_PATH]);
+    expect(reader.requested).toEqual([FILE_PATH]);
+    expect(saver.savedFiles).toEqual([
+      { bytes: FILE_BYTES, fileName: FILE_NAME, mimeType: MIME_TYPE },
+    ]);
+  });
+
+  it("bounds the session read even when the token reports a smaller file", async () => {
+    const readRequests: Array<{ path: string; maxBytes: number }> = [];
+    const saver = createFileSaver();
+    await useDownloadStore.getState().startDownload({
+      serverId: "srv_remote",
+      scopeId: "workspace-1",
+      fileName: FILE_NAME,
+      path: FILE_PATH,
+      daemonProfile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      requestFileDownloadToken: createTokenRequest(1).request,
+      readFile: async (path: string, maxBytes: number) => {
+        readRequests.push({ path, maxBytes });
+        return { bytes: FILE_BYTES, size: FILE_BYTES.byteLength };
+      },
+      saveFile: saver.save,
+    });
+    expect(readRequests).toEqual([{ path: FILE_PATH, maxBytes: MAX_SESSION_DOWNLOAD_BYTES }]);
+    expect(saver.savedFiles).toEqual([
+      { bytes: FILE_BYTES, fileName: FILE_NAME, mimeType: MIME_TYPE },
+    ]);
+  });
+
+  it("ignores a directTcp entry that is not the active connection", async () => {
+    const reader = createFileReader(async () => ({
+      bytes: FILE_BYTES,
+      size: FILE_BYTES.byteLength,
+    }));
+    const saver = createFileSaver();
+
+    const download = await startDownload({
+      profile: profileWith([staleTcpConnection, relayConnection]),
+      activeConnectionId: relayConnection.id,
+      reader,
+      saver,
+    });
+
+    expect(download).toMatchObject({ status: "complete" });
+    expect(reader.requested).toEqual([FILE_PATH]);
+    expect(saver.savedFiles).toHaveLength(1);
+  });
+
+  it("keeps the HTTP token download when the active connection is directTcp", async () => {
+    const reader = createFileReader(async () => ({
+      bytes: FILE_BYTES,
+      size: FILE_BYTES.byteLength,
+    }));
+    const saver = createFileSaver();
+
+    const download = await startDownload({
+      profile: profileWith([localTcpConnection, relayConnection]),
+      activeConnectionId: localTcpConnection.id,
+      reader,
+      saver,
+    });
+
+    expect(download).toMatchObject({ status: "complete" });
+    expect(reader.requested).toEqual([]);
+    expect(saver.savedFiles).toEqual([]);
+  });
+
+  it("fails with the HTTP status when a proxy in front of the host rejects the download", async () => {
+    const requests: Array<RequestInit | undefined> = [];
+    const download = await startDownload({
+      profile: profileWith([localTcpConnection]),
+      activeConnectionId: localTcpConnection.id,
+      fetchFile: async (_url, init) => {
+        requests.push(init);
+        return new Response("<h1>401 Authorization Required</h1>", {
+          status: 401,
+          headers: { "WWW-Authenticate": 'Basic realm="Paseo"' },
+        });
+      },
+    });
+
+    expect(download).toMatchObject({
+      status: "error",
+      message: i18n.t("downloads.httpFailed", { status: 401 }),
+    });
+    expect(requests).toEqual([{ credentials: "include", redirect: "error" }]);
+  });
+
+  it("fails with a readable message when the download request cannot reach the host", async () => {
+    const download = await startDownload({
+      profile: profileWith([localTcpConnection]),
+      activeConnectionId: localTcpConnection.id,
+      fetchFile: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+
+    expect(download).toMatchObject({ status: "error", message: i18n.t("downloads.failed") });
+  });
+
+  it("fails with a readable message when the connection drops while the file is downloading", async () => {
+    const saver = createFileSaver();
+    const download = await startDownload({
+      profile: profileWith([localTcpConnection]),
+      activeConnectionId: localTcpConnection.id,
+      fetchFile: async () =>
+        new Response(
+          new ReadableStream({
+            start: (controller) => controller.error(new TypeError("network error")),
+          }),
+        ),
+      saver,
+    });
+
+    expect(download).toMatchObject({ status: "error", message: i18n.t("downloads.failed") });
+    expect(saver.savedFiles).toEqual([]);
+  });
+
+  it("fails the download and saves nothing when the session read fails", async () => {
+    const reader = createFileReader(async () => {
+      throw new Error("Connection lost");
+    });
+    const saver = createFileSaver();
+
+    const download = await startDownload({
+      profile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      reader,
+      saver,
+    });
+
+    expect(download).toMatchObject({ status: "error", message: "Connection lost" });
+    expect(saver.savedFiles).toEqual([]);
+  });
+
+  it("refuses a file over the session size limit before reading it", async () => {
+    const token = createTokenRequest(MAX_SESSION_DOWNLOAD_BYTES + 1);
+    const reader = createFileReader(async () => ({
+      bytes: FILE_BYTES,
+      size: FILE_BYTES.byteLength,
+    }));
+    const saver = createFileSaver();
+
+    const download = await startDownload({
+      profile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      token,
+      reader,
+      saver,
+    });
+
+    expect(download).toMatchObject({
+      status: "error",
+      message: i18n.t("composer.errors.fileTooLarge", { fileName: FILE_NAME, size: "64 MB" }),
+    });
+    expect(download?.message).toContain("64 MB");
+    expect(reader.requested).toEqual([]);
+    expect(saver.savedFiles).toEqual([]);
+  });
+
+  it("fails instead of saving an empty file when the daemon returns no content", async () => {
+    const reader = createFileReader(async () => ({ bytes: new Uint8Array(), size: 6 }));
+    const saver = createFileSaver();
+
+    const download = await startDownload({
+      profile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      reader,
+      saver,
+    });
+
+    expect(download).toMatchObject({
+      status: "error",
+      message: "File transfer incomplete: expected 6 bytes, received 0.",
+    });
+    expect(saver.savedFiles).toEqual([]);
+  });
+});
