@@ -1,57 +1,86 @@
-<div align="center">
-  <img src="assets/pulse-icon.png" alt="Paseo Pulse icon" width="128" />
-  <h1>Paseo Pulse</h1>
-  <p><strong>为 Paseo 带来更适合 Android 的移动体验<br />An Android-focused mobile experience for Paseo</strong></p>
-  <p>
-    <img alt="Android" src="https://img.shields.io/badge/Android-ARM64-3DDC84?logo=android&logoColor=white" />
-    <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
-    <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white" />
-    <img alt="Latest release" src="https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release" />
-  </p>
-  <p><a href="#中文">中文</a> · <a href="#english">English</a></p>
-  <p>
-    <a href="https://github.com/worlt/Paseo-Pulse/releases/latest">下载 Android APK · Download APK</a> ·
-    <a href="https://github.com/worlt/Paseo-Pulse/tree/main">源码 · Source code</a> ·
-    <a href="https://github.com/getpaseo/paseo">Paseo 上游项目 · Paseo upstream</a>
-  </p>
-</div>
+# Paseo Pulse
 
-<a id="中文"></a>
-## 中文
+**An independently maintained Android build of Paseo, focused on reliable mobile sessions, synchronization, and notifications.**
 
-Paseo Pulse 是基于 Paseo 开发、独立维护的 Android 增强版本，重点改善移动端会话切换、后台时间线恢复和通知处理。它使用独立的 Android 应用标识与 Paseo Pulse 品牌。
+[简体中文](README.zh-CN.md) · [Download the latest release](https://github.com/worlt/Paseo-Pulse/releases/latest) · [Upstream Paseo project](https://github.com/getpaseo/paseo)
 
-### 主要改进
+![Android ARM64](https://img.shields.io/badge/Android-ARM64-3DDC84?logo=android&logoColor=white) ![Latest release](https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release)
 
-- 优化 Android 上的会话切换与消息订阅。
-- 时间线观察遇到可恢复错误时自动重试，改善后台恢复后的同步表现。
-- 调整内置提醒与插件通知的处理，减少重复通知并保留相关任务提醒。
-- 使用独立应用标识 `dev.worlt.paseopulse`，可与 Paseo 官方应用区分。
+## Overview
 
-### 下载与使用
+Paseo Pulse is a community-maintained Android variant based on the [Paseo](https://github.com/getpaseo/paseo) project. It keeps Paseo's mobile client and adds Android-specific changes for session switching, timeline synchronization, and notification handling. Pulse is distributed as a separate app with its own Android application ID, `dev.worlt.paseopulse`.
 
-从 [Releases](https://github.com/worlt/Paseo-Pulse/releases/latest) 下载 APK。当前发布包面向 ARM64 Android 设备。安装或升级前请核对版本兼容性，并备份重要数据。
+Paseo connects to a Paseo daemon running on a computer or server. The daemon hosts your workspaces and agents. Pulse is the mobile client used to view and interact with that host. Pulse does not include a cloud-hosted daemon, and it does not provide offline push delivery.
 
-Paseo Pulse 与 Paseo 官方团队相互独立。Android 后台策略受系统版本、设备厂商、省电设置和网络状态影响。应用进程被系统暂停、网络中断或缺少所需权限时，后台同步和通知送达可能延迟或无法完成。本项目不承诺离线推送。
+## What this version includes
 
-局域网直连可能使用未加密的 `ws://`。请优先使用可信网络和 `wss://`，避免在不可信网络上传输敏感信息。
+- Android session-switching and message-subscription improvements.
+- Backoff retries when timeline observation encounters recoverable failures.
+- Notification handling that reduces duplicate alerts while preserving relevant task notifications.
+- A distinct Pulse package identity, so Pulse can be installed separately from the official Paseo Android app. Moving app data between the two apps is not implied.
 
-<a id="english"></a>
-## English
+## Requirements
 
-Paseo Pulse is an independently maintained Android enhancement based on Paseo. It focuses on mobile session switching, background timeline recovery, and notification handling. It uses a dedicated Android application ID and Paseo Pulse branding.
+- An Android device with a 64-bit ARM processor (`arm64-v8a`). The published APK is not for x86 or 32-bit ARM devices.
+- Android 10 (API 29) or later. The current release targets Android API 36.
+- A running Paseo daemon on a computer or server, reachable through the relay or a network connection.
+- Network access between the phone and the daemon. Background synchronization and alerts also depend on Android permissions and power-management settings.
 
-### Highlights
+The current release is `0.21.3-pulse.16` with Android version code `16`. Its application ID is `dev.worlt.paseopulse`. The release APK and its SHA-256 checksum are listed on the [release page](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.16).
 
-- Improves session switching and message subscriptions on Android.
-- Retries recoverable timeline observation failures to improve synchronization after background recovery.
-- Refines handling of built-in reminders and plugin notifications to reduce duplicates while keeping relevant task alerts.
-- Uses the dedicated application ID `dev.worlt.paseopulse`, separate from the official Paseo app.
+## Install and connect
 
-### Download and use
+1. Open [Releases](https://github.com/worlt/Paseo-Pulse/releases/latest) and download the APK for the latest version.
+2. On Android, allow installation from the source used to open the APK if Android asks, then install it. Review the requested permissions when prompted.
+3. Start Paseo on your computer or server and make sure its daemon is running.
+4. Pair the phone with that host. In Paseo Desktop, open **Settings → your host → Devices → Relay**, enable the relay, and scan its pairing QR code with Pulse. You can also use **Paste pairing link** in Pulse when the host provides a pairing link.
+5. If you use a direct connection instead, add the host in Pulse and enter the daemon address and port. For a Tailscale connection, install and sign in to Tailscale on both devices, then use the host machine's Tailscale IP and the daemon port.
+6. Open the host in Pulse and select a workspace or session.
 
-Download the APK from [Releases](https://github.com/worlt/Paseo-Pulse/releases/latest). The current package targets ARM64 Android devices. Check version compatibility and back up important data before installing or upgrading.
+The Paseo relay is optional and must be enabled on the host. Paseo documents relay pairing and direct Tailscale connections in its [connectivity guide](https://github.com/getpaseo/paseo/blob/main/public-docs/connectivity.md).
 
-Paseo Pulse is independent of the official Paseo team. Android background behavior depends on the OS version, device vendor, power settings, and network conditions. Background synchronization and notification delivery may be delayed or unavailable when Android suspends the app, the network is interrupted, or required permissions are missing. Offline push delivery is not provided.
+## Notifications and background behavior
 
-Direct LAN connections may use unencrypted `ws://`. Prefer trusted networks and `wss://`, and avoid sending sensitive information over untrusted networks.
+Pulse can show Android notifications for supported Paseo and plugin events. Grant notification permission when Android requests it. Android versions and manufacturers apply different background restrictions. Battery optimization, revoked permissions, force-stopping the app, lost network access, or a stopped daemon can delay synchronization or prevent notifications from arriving.
+
+For more reliable background activity, allow notifications and, where appropriate, permit Pulse to run without restrictive battery optimization. The exact setting name and its effect vary by device. These steps cannot guarantee delivery while the device is offline or Android has stopped the app.
+
+The optional `paseo-notify` Paseo plugin can provide supported agent-completion notifications. Install and configure it on the Paseo host according to that plugin's instructions if you need those events. Pulse does not require this plugin for ordinary host connections or app use.
+
+## Network and security notes
+
+- Pairing establishes a trusted relationship with a Paseo host. Only scan a pairing code or open a pairing link from a host you control.
+- Direct local-network connections may use `ws://` without transport encryption. Use direct connections only on networks you trust. For traffic that crosses an untrusted network, use a protected route such as the Paseo relay or a properly configured encrypted connection.
+- Relay traffic uses Paseo's relay security model. Review the [upstream security documentation](https://github.com/getpaseo/paseo/blob/main/SECURITY.md) when choosing a connection method.
+- Do not publish pairing links, credentials, or diagnostic files that contain host addresses.
+
+## Upgrade and troubleshooting
+
+Install a newer Pulse APK over the existing Pulse installation to upgrade while retaining its app data. Because Pulse has its own application ID, installing it does not upgrade or replace the official Paseo app, and the two apps do not automatically share private app data. Back up important host and workspace information before major changes.
+
+If a host does not connect, confirm that the Paseo daemon is running, the phone has network access to it, and the saved address, port, and password are correct. For relay connections, confirm that relay is enabled on the host and pair the device again if the pairing invitation has expired. For direct connections, confirm that both devices can reach one another and that the daemon is listening on the configured address and port.
+
+If synchronization stops after Pulse is in the background, open the app and check the host connection, Android notification permission, and the device's battery settings. Notifications cannot arrive when the host cannot produce the event or the phone has no connection to the host or relay.
+
+## Build from source
+
+Pulse is maintained in this repository as an Android variant in the Paseo source checkout at `paseo/`. The published APK is built for ARM64. With Node.js/npm, the required Android SDK, and the Java version specified by the upstream checkout installed, a developer can generate and build the Pulse variant from PowerShell:
+
+```powershell
+cd paseo
+npm ci
+npm run build:app-deps
+cd packages/app
+$env:APP_VARIANT = "pulse"
+npx expo prebuild --platform android --no-install
+cd android
+.\gradlew assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
+```
+
+The APK is written under `paseo/packages/app/android/app/build/outputs/apk/release/`. This is a source build for local testing. It does not contain the private signing key used for the published APK, so Android may refuse to install it over the published app. A compatible upgrade must use the same application ID and signing certificate, with a higher version code. The upstream `npm run build:apk:arm64` command builds Paseo's `production` variant (`sh.paseo`), not Pulse. See [Paseo Android build documentation](https://github.com/getpaseo/paseo/blob/main/docs/android.md) and review the current `pulse/` configuration before building.
+
+## License
+
+Paseo Pulse's project code is licensed under the **Apache License, Version 2.0**. The complete license text and copyright notices are in [`LICENSE`](LICENSE). Third-party libraries and other incorporated components retain their own licenses. Review their notices and license files before redistributing a build.
+
+Paseo Pulse is independently maintained and is not an official release of the Paseo project.
