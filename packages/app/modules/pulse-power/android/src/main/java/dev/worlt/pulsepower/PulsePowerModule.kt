@@ -1,0 +1,132 @@
+package dev.worlt.pulsepower
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import com.facebook.react.bridge.ReactContext
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+internal fun limited(context: Context): Boolean {
+  val power = context.getSystemService(PowerManager::class.java)
+  val battery = context.getSystemService(BatteryManager::class.java)
+  val percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+  return power.isPowerSaveMode || (!battery.isCharging && percent in 0..15)
+}
+
+class PulsePowerModule : Module() {
+  private val main = Handler(Looper.getMainLooper())
+  @Volatile private var owned: SyncRequest? = null
+  private var observing: Context? = null
+  private var screenOffSince: Long? = null
+  private var lastLimited: Boolean? = null
+  private val deadline = Runnable {
+    if (observing != null) runCatching { sendEvent("timerDue", emptyMap<String, Any>()) }
+  }
+  private val receiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      val sync = owned
+      if (sync != null && (!sync.allowed() || !sync.window.alive(SystemClock.uptimeMillis()))) sync.finish("ended")
+      when (intent.action) {
+        Intent.ACTION_SCREEN_OFF -> {
+          screenOffSince = SystemClock.elapsedRealtime()
+          return
+        }
+        Intent.ACTION_SCREEN_ON -> {
+          val start = screenOffSince
+          screenOffSince = null
+          if (start == null || SystemClock.elapsedRealtime() - start < 45_000L) return
+          sendEvent("resumeCheck", emptyMap<String, Any>())
+          return
+        }
+        PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+          if (!context.getSystemService(PowerManager::class.java).isDeviceIdleMode) {
+            sendEvent("resumeCheck", emptyMap<String, Any>())
+          }
+          return
+        }
+      }
+      val value = limited(context)
+      if (lastLimited != value) {
+        lastLimited = value
+        sendEvent("powerChanged", mapOf("limited" to value))
+      }
+    }
+  }
+
+  private fun stop() {
+    main.removeCallbacks(deadline)
+    main.post { owned?.finish("ended") }
+    observing?.unregisterReceiver(receiver)
+    observing = null
+    screenOffSince = null
+    lastLimited = null
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("PulsePower")
+    Events("powerChanged", "resumeCheck", "syncState", "timerDue")
+    // A single replaceable callback. It never starts a service or wakes a sleeping CPU.
+    Function("scheduleCheck") { delay: Double ->
+      main.removeCallbacks(deadline)
+      delay < 0 || main.postDelayed(deadline, delay.toLong().coerceIn(1L, 900_000L))
+    }
+    Function("startSync") { token: String, title: String, stopLabel: String ->
+      val react = appContext.reactContext as? ReactContext
+      if (react == null) false else main.post {
+        val request = SyncRequest(react, token, title, stopLabel) { state ->
+          if (state != "started" && state != "check" && owned?.token == token) owned = null
+          sendEvent("syncState", mapOf("token" to token, "state" to state))
+        }
+        if (owned == null) owned = request
+        request.start()
+      }
+    }
+    Function("syncCurrent") { token: String ->
+      val sync = owned
+      sync != null && sync.token == token && sync.window.valid(SystemClock.uptimeMillis())
+    }
+    Function("syncSignal") { token: String, signal: String ->
+      main.post {
+        val sync = owned?.takeIf { it.token == token } ?: return@post
+        val now = SystemClock.uptimeMillis()
+        if (!sync.window.alive(now)) return@post sync.finish("ended")
+        when (signal) {
+          "progress" -> sync.window.progress(now)
+          "ack" -> sync.window.acknowledge(now)
+          "stop" -> sync.finish("stopped")
+        }
+      }
+    }
+    OnActivityEntersBackground { main.post { owned?.service?.background() } }
+    OnActivityEntersForeground { main.post { owned?.finish("ended") } }
+    OnActivityDestroys { main.post { owned?.finish("ended") } }
+    Function("limited") { appContext.reactContext?.let { limited(it) } ?: true }
+    OnStartObserving {
+      val context = appContext.reactContext?.applicationContext
+      if (context != null && observing == null) {
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
+          addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+          addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+          addAction(Intent.ACTION_SCREEN_OFF)
+          addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+          context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+          context.registerReceiver(receiver, filter)
+        }
+        observing = context
+      }
+    }
+    OnStopObserving { stop() }
+    OnDestroy { stop() }
+  }
+}
