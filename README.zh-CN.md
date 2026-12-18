@@ -1,222 +1,86 @@
-<p align="center">
-  <img src="packages/website/public/logo.svg" width="64" height="64" alt="Paseo logo">
-</p>
+# Paseo Pulse
 
-<h1 align="center">Paseo</h1>
+**基于 Paseo 独立维护的 Android 版本，重点改善移动端会话、同步与通知体验。**
 
-<p align="center">
-  <a href="README.md">English</a> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="README.ja.md">日本語</a> ·
-  <a href="README.ko.md">한국어</a>
-</p>
+[English](README.md) · [下载最新版本](https://github.com/worlt/Paseo-Pulse/releases/latest) · [Paseo 上游项目](https://github.com/getpaseo/paseo)
 
-<p align="center">
-  <a href="https://github.com/getpaseo/paseo/stargazers">
-    <img src="https://img.shields.io/github/stars/getpaseo/paseo?style=flat&logo=github" alt="GitHub stars">
-  </a>
-  <a href="https://github.com/getpaseo/paseo/releases">
-    <img src="https://img.shields.io/github/v/release/getpaseo/paseo?style=flat&logo=github" alt="GitHub release">
-  </a>
-  <a href="https://x.com/moboudra">
-    <img src="https://img.shields.io/badge/%40moboudra-555?logo=x" alt="X">
-  </a>
-  <a href="https://discord.gg/jz8T2uahpH">
-    <img src="https://img.shields.io/badge/Discord-555?logo=discord" alt="Discord">
-  </a>
-  <a href="https://www.reddit.com/r/PaseoAI/">
-    <img src="https://img.shields.io/badge/Reddit-555?logo=reddit" alt="Reddit">
-  </a>
-</p>
+![Android ARM64](https://img.shields.io/badge/Android-ARM64-3DDC84?logo=android&logoColor=white) ![Latest release](https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release)
 
-<p align="center">Claude Code、Codex、Copilot、OpenCode 和 Pi agents 的统一界面。</p>
+## 项目介绍
 
-<p align="center">
-  <img src="https://paseo.sh/hero-mockup.png" alt="Paseo app screenshot" width="100%">
-</p>
+Paseo Pulse 是基于 [Paseo](https://github.com/getpaseo/paseo) 源码开发和独立维护的 Android 版本，针对 Android 手机上的会话切换、时间线同步和通知处理进行了改进。Pulse 使用独立的 Android 应用包名 `dev.worlt.paseopulse`。
 
-<p align="center">
-  <img src="https://paseo.sh/mobile-mockup.png" alt="Paseo mobile app" width="100%">
-</p>
+Paseo 的工作区和 Agent 由运行在电脑或服务器上的 Paseo daemon 管理。Pulse 是连接该主机的手机客户端。Pulse 本身不包含云端 daemon，也不提供离线推送。
 
-> [!NOTE]
-> 我是独立维护者，不一定每天都能及时处理 GitHub Issues。
-> 如果问题很紧急或阻塞了你，[Discord](https://discord.gg/jz8T2uahpH) 是最快联系到我的地方。
+## 当前版本的改进
 
----
+- 优化 Android 上的会话切换和消息订阅。
+- 时间线监听遇到可恢复错误时采用退避重试，改善后台恢复后的同步连续性。
+- 调整通知处理，减少重复提醒，同时保留相关任务通知。
+- 使用独立应用包名，因此可以与 Paseo 官方 Android 应用分别安装。两个应用不会自动共享私有应用数据。
 
-在你自己的机器上并行运行 agents。无论在手机上还是桌前，都能推进交付。
+## 运行要求
 
-- **自托管：** Agents 在你的机器上运行，使用完整的本地开发环境、工具、配置和技能。
-- **多提供商：** 通过同一个界面使用 Claude Code、Codex、Copilot、OpenCode 和 Pi。为每个任务选择合适的模型。
-- **语音控制：** 在语音模式下口述任务或讨论问题。需要免手操作时很方便。
-- **跨设备：** 支持 iOS、Android、桌面端、Web 和 CLI。在桌前开始工作，用手机查看进度，也可以从终端脚本化操作。
-- **隐私优先**：无遥测、无追踪、不强制登录。远程访问可使用可选的端到端加密中继。
+- 64 位 ARM Android 设备，架构为 `arm64-v8a`。当前发布 APK 不适用于 x86 或 32 位 ARM 设备。
+- Android 10（API 29）或更高版本。当前版本面向 Android API 36。
+- 一台正在运行 Paseo daemon 的电脑或服务器，并通过中继或网络连接可达。
+- 手机可以访问主机所需的网络。后台同步和提醒也受 Android 权限与省电策略影响。
 
-## 赞助商
+当前版本为 `0.21.3-pulse.16`，Android version code 为 `16`，应用包名为 `dev.worlt.paseopulse`。APK 和 SHA-256 校验值见[本次 Release](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.16)。
 
-<!-- Sponsors: one cell per sponsor in the order of packages/website/src/data/sponsors.ts, then "become a sponsor" cells up to three. -->
-<table>
-  <tr valign="top">
-    <td align="center" width="33%"><a href="https://hoplite.sh/?utm_source=paseo&utm_medium=readme&utm_campaign=sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="packages/website/public/sponsors/hoplite-on-dark.svg"><img src="packages/website/public/sponsors/hoplite-on-light.svg" alt="Hoplite" height="40"></picture></a><br><sub>Hoplite runs swarms of coding agents in the cloud.</sub></td>
-    <td align="center" width="33%"><a href="https://encore.dev/?utm_source=paseo&utm_medium=readme&utm_campaign=sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="packages/website/public/sponsors/encore-on-dark.svg"><img src="packages/website/public/sponsors/encore-on-light.svg" alt="Encore" height="40"></picture></a><br><sub>Encore lets AI agents ship to production safely, at scale, in your own cloud.</sub></td>
-    <td align="center" width="33%"><a href="https://logits.com/?utm_source=paseo&utm_medium=readme&utm_campaign=sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="packages/website/public/sponsors/logits-on-dark.svg"><img src="packages/website/public/sponsors/logits-on-light.svg" alt="Logits" height="40"></picture></a><br><sub>Logits is a neolab that trains custom models and offers optimized inference for enterprises.</sub></td>
-  </tr>
-</table>
+## 安装与连接
 
-## 快速开始
+1. 打开[最新 Releases 页面](https://github.com/worlt/Paseo-Pulse/releases/latest)，下载最新版本 APK。
+2. 在 Android 手机上打开 APK。如果系统询问，请允许当前来源安装应用，并按提示检查和授予所需权限。
+3. 在电脑或服务器上启动 Paseo，并确认 daemon 正在运行。
+4. 将手机与主机配对。在 Paseo Desktop 中打开 **Settings → 主机 → Devices → Relay**，启用 relay 后用 Pulse 扫描配对二维码。如果主机提供配对链接，也可以在 Pulse 中选择 **Paste pairing link**。
+5. 如果使用直连，在 Pulse 添加主机并填写 daemon 地址和端口。使用 Tailscale 时，两台设备都需安装并登录 Tailscale，然后填写主机的 Tailscale IP 和 daemon 端口。
+6. 在 Pulse 中打开已连接的主机，再进入所需工作区或会话。
 
-Paseo 会运行一个名为 daemon 的本地服务，用来管理你的 coding agents。桌面 app、移动 app、Web app 和 CLI 等客户端都会连接到它。
+Paseo relay 是可选功能，需要在主机上启用。relay 配对和 Tailscale 直连的详细说明见 Paseo 的[连接指南](https://github.com/getpaseo/paseo/blob/main/public-docs/connectivity.md)。
 
-### 前置条件
+## 通知与后台运行
 
-你至少需要安装一个 agent CLI，并用你的凭据完成配置：
+Pulse 可以显示受支持的 Paseo 和插件事件通知。Android 请求通知权限时，请根据需要允许。不同 Android 版本和手机厂商使用的后台限制各不相同。省电策略、撤销的权限、强制停止应用、网络中断或 daemon 停止运行，都可能造成同步延迟或通知无法到达。
 
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-- [Codex](https://github.com/openai/codex)
-- [GitHub Copilot](https://github.com/features/copilot/cli/)
-- [OpenCode](https://github.com/anomalyco/opencode)
-- [Pi](https://pi.dev)
+如需改善后台运行表现，可允许 Pulse 发送通知，并按设备情况调整电池优化限制。具体设置名称和效果因手机而异，这些设置也无法保证设备离线或 Android 已停止应用时仍能收到通知。
 
-### 桌面 app（推荐）
+可选的 `paseo-notify` Paseo 插件可以提供受支持的 Agent 完成通知。如需此类事件，请按该插件自身说明在 Paseo 主机上安装和配置。普通主机连接与 Pulse 的基本使用不依赖此插件。
 
-从 [paseo.sh/download](https://paseo.sh/zh-CN/download) 或 [GitHub releases 页面](https://github.com/getpaseo/paseo/releases)下载。打开 app 后 daemon 会自动启动，不需要再安装其他东西。
+## 网络与安全说明
 
-如果要从手机连接，在 Settings 中扫描显示的二维码。
+- 配对会建立手机与 Paseo 主机之间的信任关系。只扫描自己控制的主机所显示的二维码，或打开来自该主机的配对链接。
+- 局域网直连可能使用未加密的 `ws://`。直连应限于可信网络。流量需要经过不可信网络时，请使用 Paseo relay 等受保护的连接方式，或正确配置加密连接。
+- relay 流量遵循 Paseo 的中继安全模型。选择连接方式前，可阅读上游的[安全说明](https://github.com/getpaseo/paseo/blob/main/SECURITY.md)。
+- 不要公开分享配对链接、登录凭据或包含主机地址的诊断文件。
 
-### CLI / 无头模式
+## 升级与故障排查
 
-安装 CLI 并启动 Paseo：
+将较新版本的 Pulse APK 安装到现有 Pulse 应用上即可升级并保留该应用的数据。Pulse 使用独立包名，不会升级或替换 Paseo 官方应用，两个应用也不会自动共享私有数据。进行重大变更前，请备份重要的主机和工作区信息。
 
-```bash
-npm install -g @getpaseo/cli
-paseo
+如果主机无法连接，请确认 Paseo daemon 正在运行、手机网络可以访问主机，并检查已保存的地址、端口和密码。使用 relay 时，确认主机已启用 relay；配对邀请过期时重新配对。使用直连时，确认两台设备可以互相访问，并检查 daemon 正在配置的地址和端口监听。
+
+如果 Pulse 进入后台后同步停止，请打开应用检查主机连接、Android 通知权限和设备电池设置。主机未产生对应事件，或手机无法连接主机及 relay 时，都不会收到相应通知。
+
+## 从源码构建
+
+本仓库在 `paseo/` 源码工作区中将 Pulse 作为 Android 变体维护。发布 APK 面向 ARM64。安装 Node.js/npm、上游工作区要求的 Android SDK 和 Java 版本后，可以在 PowerShell 中生成并构建 Pulse 变体：
+
+```powershell
+cd paseo
+npm ci
+npm run build:app-deps
+cd packages/app
+$env:APP_VARIANT = "pulse"
+npx expo prebuild --platform android --no-install
+cd android
+.\gradlew assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
 ```
 
-Paseo 启动后会询问是否启用端到端加密中继以进行设备配对。如果拒绝，可以通过 TCP、Tailscale 或其他 VPN 直接连接。这个方式适合服务器和远程机器。
+APK 输出在 `paseo/packages/app/android/app/build/outputs/apk/release/` 下。该源码构建用于本地测试，不包含正式发布 APK 使用的私有签名密钥，因此 Android 可能拒绝将它覆盖安装到公开发布版上。兼容覆盖升级必须使用相同应用包名和签名证书，并提高 version code。上游的 `npm run build:apk:arm64` 命令构建的是 Paseo `production` 变体（包名 `sh.paseo`），不是 Pulse。构建前请阅读 [Paseo Android 构建文档](https://github.com/getpaseo/paseo/blob/main/docs/android.md)，并核对当前 `pulse/` 配置。
 
-完整安装和配置见：
+## 许可证
 
-- [文档](https://paseo.sh/zh-CN/docs)
-- [配置参考](https://paseo.sh/zh-CN/docs/configuration)
+Paseo Pulse 项目主体代码采用 **Apache License 2.0**。完整许可文本和版权声明位于 [`LICENSE`](LICENSE)。项目中包含的第三方库和其他组件仍遵循各自的许可证。重新分发构建产物前，请检查相应的许可证与声明文件。
 
-## CLI
-
-你能在 app 中完成的事情，也都可以在终端中完成。
-
-```bash
-paseo run --provider claude/opus-4.6 "implement user authentication"
-paseo run --provider codex/gpt-5.4 --worktree feature-x "implement feature X"
-
-paseo ls                           # 列出正在运行的 agents
-paseo attach abc123                # 实时流式查看输出
-paseo send abc123 "also add tests" # 发送后续任务
-
-# 在远程 daemon 上运行
-paseo --host workstation.local:6767 run "run the full test suite"
-```
-
-更多内容见[完整 CLI 参考](https://paseo.sh/zh-CN/docs/cli)。
-
-## Skills
-
-Skills 会教你的 agent 使用 Paseo 来编排其他 agents。
-
-```bash
-npx skills add getpaseo/paseo
-```
-
-然后在任意 agent 对话中使用：
-
-- `/paseo-handoff` — 在 agents 之间交接工作。我会用它先和 Claude 规划，再交给 Codex 实现。
-- `/paseo-advisor` — 启动单个 agent 作为 advisor，提供第二意见，但不把工作委托出去。
-- `/paseo-committee` — 组建两个风格互补的 agents，让它们后退一步做根因分析并产出计划。
-
-## 开发
-
-Monorepo 包结构速览：
-
-- `packages/server`：Paseo daemon（agent 进程编排、WebSocket API、MCP server）
-- `packages/app`：Expo 客户端（iOS、Android、Web）
-- `packages/cli`：用于 daemon 和 agent 工作流的 `paseo` CLI
-- `packages/desktop`：Electron 桌面 app
-- `packages/relay`：daemon 和客户端使用的中继传输与端到端加密包
-- `packages/website`：营销站点和文档（`paseo.sh`）
-
-常用命令：
-
-```bash
-# 运行所有本地开发服务
-npm run dev
-
-# 单独运行某个界面
-npm run dev:server
-npm run dev:app
-npm run dev:desktop
-npm run dev:website
-
-# 构建 server stack
-npm run build:server
-
-# 全仓库检查
-npm run typecheck
-```
-
-## 支持 Paseo
-
-Paseo 由一个人开发，靠使用它的人来资助。你可以通过 [GitHub Sponsors](https://github.com/sponsors/boudra) 支持这项工作。公司也可以按月[赞助 Paseo](https://paseo.sh/zh-CN/sponsor#spot)，logo 会展示在本 README 顶部，以及 paseo.sh 的首页和文档中。
-
-## 相关项目
-
-- [getpaseo/paseo-relay](https://github.com/getpaseo/paseo-relay) — 官方分布式 relay，使用 Elixir 编写
-- [paseo-vscode](https://marketplace.visualstudio.com/items?itemName=hinnes.paseo-vscode) — VS Code 扩展
-
-### 自托管 relay TLS
-
-自托管 relay 默认使用 `ws://`，除非显式启用 TLS。对于 nginx 后面、监听 443 的 relay，可以这样启动 daemon：
-
-```bash
-PASEO_RELAY_ENDPOINT=127.0.0.1:8080 \
-PASEO_RELAY_PUBLIC_ENDPOINT=relay.example.com:443 \
-PASEO_RELAY_USE_TLS=true \
-paseo daemon start
-```
-
-等价配置：
-
-```json
-{
-  "daemon": {
-    "relay": {
-      "enabled": true,
-      "endpoint": "127.0.0.1:8080",
-      "publicEndpoint": "relay.example.com:443",
-      "useTls": true
-    }
-  }
-}
-```
-
-最小 nginx WebSocket 代理配置：
-
-```nginx
-server {
-  listen 443 ssl;
-  server_name relay.example.com;
-
-  ssl_certificate /etc/letsencrypt/live/relay.example.com/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/relay.example.com/privkey.pem;
-
-  location /ws {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-  }
-}
-```
-
-## License
-
-Apache-2.0
+Paseo Pulse 由社区独立维护，不是 Paseo 官方发布版本。
