@@ -1,10 +1,22 @@
-# Paseo Pulse
+<div align="center">
+  <img src="assets/pulse-icon.png" alt="Paseo Pulse icon" width="128" height="128" />
+  <h1>Paseo Pulse</h1>
+  <p><strong>An independently maintained Android build of Paseo, focused on mobile sessions, synchronization, and notifications.</strong></p>
+  <p>
+    <img alt="Android API 29 and later" src="https://img.shields.io/badge/Android-API%2029%2B-3DDC84?logo=android&logoColor=white" />
+    <img alt="Android ARM64" src="https://img.shields.io/badge/ABI-arm64--v8a-007396" />
+    <img alt="Paseo core 0.21.3" src="https://img.shields.io/badge/Paseo-core%200.21.3-4158D0" />
+    <img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-blue?logo=apache" />
+    <img alt="Latest release" src="https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release" />
+  </p>
+  <p><a href="README.zh-CN.md">简体中文</a> · <a href="README.md">English</a></p>
+  <p>
+    <a href="https://github.com/worlt/Paseo-Pulse/releases/latest">Download Android APK</a> ·
+    <a href="https://github.com/getpaseo/paseo">Upstream Paseo project</a>
+  </p>
+</div>
 
-**An independently maintained Android build of Paseo, focused on reliable mobile sessions, synchronization, and notifications.**
-
-[简体中文](README.zh-CN.md) · [Download the latest release](https://github.com/worlt/Paseo-Pulse/releases/latest) · [Upstream Paseo project](https://github.com/getpaseo/paseo)
-
-![Android ARM64](https://img.shields.io/badge/Android-ARM64-3DDC84?logo=android&logoColor=white) ![Latest release](https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release)
+<hr />
 
 ## Overview
 
