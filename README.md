@@ -10,7 +10,7 @@
   <p><a href="#中文">简体中文</a> · <a href="#english">English</a></p>
   <p>
     <a href="https://github.com/worlt/Paseo-Pulse/releases/latest">下载 APK · Download APK</a> ·
-    <a href="https://github.com/worlt/Paseo-Pulse/tree/v0.21.3-pulse.16">源码 · Source</a> ·
+    <a href="https://github.com/worlt/Paseo-Pulse/tree/v0.21.3-pulse.16/packages/app">源码 · Source</a> ·
     <a href="https://github.com/getpaseo/paseo">Paseo 官方项目 · Official Paseo project</a> ·
     <a href="https://github.com/worlt/paseo-notify">Paseo Notify</a>
   </p>
