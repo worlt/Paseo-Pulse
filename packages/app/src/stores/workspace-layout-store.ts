@@ -1086,6 +1086,9 @@ const PERSISTED_SLICES = [
 // untouched. Reusing the previous projection while every persisted slice is the same
 // reference lets validated storage skip unchanged writes before validation and serialization.
 function createPersistedStateProjection() {
+  // Tab focus changes one workspace. Reuse the other projections so switching
+  // does not normalize every saved tab tree before navigation can paint.
+  const layouts = new WeakMap<WorkspaceLayout, WorkspaceLayout>();
   let previous: { source: WorkspaceLayoutStore; state: WorkspaceLayoutPersistedState } | null =
     null;
   return (source: WorkspaceLayoutStore): WorkspaceLayoutPersistedState => {
@@ -1097,9 +1100,13 @@ function createPersistedStateProjection() {
     for (const key in source.layoutByWorkspace) {
       // Strip ephemeral (commit diff) tabs before persisting so they are
       // dropped on reload rather than restored pointing at a rebased SHA.
-      layoutByWorkspace[key] = stripEphemeralTabsFromLayout(
-        normalizeLayout(source.layoutByWorkspace[key]),
-      );
+      const layout = source.layoutByWorkspace[key];
+      let projected = layouts.get(layout);
+      if (!projected) {
+        projected = stripEphemeralTabsFromLayout(normalizeLayout(layout));
+        layouts.set(layout, projected);
+      }
+      layoutByWorkspace[key] = projected;
     }
     const state: WorkspaceLayoutPersistedState = {
       layoutByWorkspace,

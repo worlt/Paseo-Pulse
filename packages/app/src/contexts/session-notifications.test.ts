@@ -151,7 +151,7 @@ describe("session OS notification filtering", () => {
     ]);
   });
 
-  it("delivers finished notifications when agentFinished and terminalFinished are enabled", () => {
+  it("suppresses built-in agent attention while preserving enabled terminal completion", () => {
     const recorder = createNotificationRecorder();
     const attentionNotified = new Map<string, number>();
     const preferences: NotificationPreferences = {
@@ -168,12 +168,13 @@ describe("session OS notification filtering", () => {
         serverId: "srv-1",
         params: makeAgentAttentionParams("finished", 1),
         isActivelyVisible: false,
+        suppressAgentAttention: true,
         session: undefined,
         attentionNotified,
         preferences,
         sendNotification: recorder.sendNotification,
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       deliverTerminalAttentionOsNotification({
@@ -193,7 +194,92 @@ describe("session OS notification filtering", () => {
       }),
     ).toBe(true);
 
-    expect(recorder.sent.map((item) => item.title)).toEqual(["Agent finished", "Command finished"]);
+    expect(recorder.sent.map((item) => item.title)).toEqual(["Command finished"]);
+  });
+
+  it("uses the plugin completion notification in place of the desktop built-in alert", () => {
+    const recorder = createNotificationRecorder();
+    const attentionNotified = new Map<string, number>();
+    const preferences = DEFAULT_NOTIFICATION_PREFERENCES;
+
+    expect(
+      deliverAgentAttentionOsNotification({
+        serverId: "srv-1",
+        params: makeAgentAttentionParams("finished"),
+        isActivelyVisible: false,
+        suppressAgentAttention: true,
+        session: undefined,
+        attentionNotified,
+        preferences,
+        sendNotification: recorder.sendNotification,
+      }),
+    ).toBe(false);
+
+    expect(
+      deliverPluginOsNotification({
+        serverId: "srv-1",
+        payload: {
+          serverId: "srv-1",
+          pluginId: "paseo-notify",
+          notificationId: "task-finished",
+          title: "推送任务完成了",
+          body: "结果已就绪",
+          shouldNotify: true,
+        },
+        preferences,
+        sendNotification: recorder.sendNotification,
+      }),
+    ).toBe(true);
+
+    expect(recorder.sent.map((item) => item.title)).toEqual(["推送任务完成了"]);
+  });
+
+  it("suppresses built-in error and permission alerts when the plugin owns agent notifications", () => {
+    const recorder = createNotificationRecorder();
+    const shared = {
+      serverId: "srv-1",
+      isActivelyVisible: false,
+      suppressAgentAttention: true,
+      session: undefined,
+      attentionNotified: new Map<string, number>(),
+      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      sendNotification: recorder.sendNotification,
+    };
+
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...shared,
+        params: makeAgentAttentionParams("error"),
+      }),
+    ).toBe(false);
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...shared,
+        params: makeAgentAttentionParams("permission"),
+      }),
+    ).toBe(false);
+    expect(recorder.sent).toEqual([]);
+  });
+
+  it("keeps built-in completion available when the client has not delegated it to the plugin", () => {
+    const recorder = createNotificationRecorder();
+    const preferences: NotificationPreferences = {
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, agentFinished: true },
+    };
+
+    expect(
+      deliverAgentAttentionOsNotification({
+        serverId: "srv-1",
+        params: makeAgentAttentionParams("finished"),
+        isActivelyVisible: false,
+        session: undefined,
+        attentionNotified: new Map(),
+        preferences,
+        sendNotification: recorder.sendNotification,
+      }),
+    ).toBe(true);
+    expect(recorder.sent.map((item) => item.title)).toEqual(["Agent finished"]);
   });
 
   it("blocks all agent and terminal notifications when master enabled is false", () => {

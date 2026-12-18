@@ -19,6 +19,9 @@ import Link from "lucide-react-native/icons/link";
 import Link2 from "lucide-react-native/icons/link-2";
 import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
+import { isPulseAndroid } from "@/constants/build-profile";
+import { confirmLan, PulseNetworkError } from "@/runtime/pulse-network";
+import { askPulseLan } from "@/runtime/pulse-lan-prompt";
 import { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
@@ -148,7 +151,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
 }
 
 function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostModalProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const daemons = useHosts();
   const { probeAndUpsertDirectConnection, beginLinkPairing } = useHostMutations();
   const [linkPairing] = useState(() => beginLinkPairing());
@@ -237,17 +240,25 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
         const result = await linkPairing.submit(connection.link, connection.password);
         return result.status === "cancelled" ? null : result;
       }
+      const needsApproval = isPulseAndroid && !connection.useTls;
+      const chinese = i18n.language?.startsWith("zh");
+      const lanApproval = needsApproval
+        ? await confirmLan(connection.endpoint, (endpoint) => askPulseLan(endpoint, !!chinese))
+        : null;
+      if (needsApproval && !lanApproval) return null;
       return probeAndUpsertDirectConnection({
+        ...(lanApproval ? { lanApproval } : {}),
         endpoint: connection.endpoint,
         useTls: connection.useTls,
         ...(connection.password ? { password: connection.password } : {}),
       });
     },
-    [linkPairing, probeAndUpsertDirectConnection],
+    [i18n.language, linkPairing, probeAndUpsertDirectConnection],
   );
 
   const describeFailure = useCallback(
     (connection: ResolvedDirectConnection, error: unknown) => {
+      if (error instanceof PulseNetworkError) return error.message;
       if (connection.kind === "relay") {
         return error instanceof Error ? error.message : directConnectionLabels.invalidConnection;
       }

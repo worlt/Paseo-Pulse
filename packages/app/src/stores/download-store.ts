@@ -5,6 +5,8 @@ import * as Sharing from "expo-sharing";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/utils/daemon-endpoints";
 import { isWeb } from "@/constants/platform";
+import { isPulseAndroid } from "@/constants/build-profile";
+import { checkPulseConnection, PulseNetworkError } from "@/runtime/pulse-network";
 import { i18n } from "@/i18n/i18next";
 
 interface DownloadProgress {
@@ -48,6 +50,7 @@ interface DownloadState {
     daemonProfile: HostProfile | undefined;
     /** Connection the host runtime is using right now; `null` while disconnected. */
     activeConnectionId: string | null;
+    isCurrentConnection?: () => boolean;
     requestFileDownloadToken: (path: string) => Promise<{
       token: string | null;
       fileName: string | null;
@@ -68,6 +71,108 @@ interface DownloadState {
   dismissAllCompleted: () => void;
 }
 
+async function writeStream(
+  target: FSFile,
+  reader: { read(): Promise<ReadableStreamReadResult<Uint8Array>> },
+): Promise<void> {
+  const handle = target.open();
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      handle.writeBytes(chunk.value);
+    }
+  } finally {
+    handle.close();
+  }
+}
+
+type DownloadInput = Parameters<DownloadState["startDownload"]>[0];
+
+function pulseDownloadConnection({
+  serverId,
+  daemonProfile,
+  activeConnectionId,
+}: Pick<DownloadInput, "serverId" | "daemonProfile" | "activeConnectionId">) {
+  if (!isPulseAndroid) return null;
+  const active = daemonProfile?.connections.find(
+    (candidate) => candidate.id === activeConnectionId,
+  );
+  if (!active || daemonProfile?.serverId !== serverId) throw new PulseNetworkError();
+  checkPulseConnection(active, serverId);
+  return active;
+}
+
+async function planDownload(
+  input: Pick<
+    DownloadInput,
+    | "serverId"
+    | "daemonProfile"
+    | "activeConnectionId"
+    | "requestFileDownloadToken"
+    | "path"
+    | "fileName"
+  >,
+) {
+  const active = pulseDownloadConnection(input);
+  // Never issue an HTTP bearer URL for an approved cleartext connection.
+  const sessionOnly = active?.type === "directTcp" && !active.useTls;
+  const response = sessionOnly ? null : await input.requestFileDownloadToken(input.path);
+  if (response && (response.error || !response.token)) {
+    throw new Error(response.error ?? i18n.t("downloads.requestTokenFailed"));
+  }
+  const resolvedFileName = response?.fileName ?? input.fileName;
+  const mimeType = response?.mimeType ?? null;
+  const downloadTarget = sessionOnly
+    ? null
+    : resolveDaemonDownloadTarget(input.daemonProfile, input.activeConnectionId);
+  if (downloadTarget && response?.token) {
+    if (!downloadTarget.baseUrl) throw new Error(i18n.t("downloads.hostUnavailable"));
+    const downloadUrl = buildDownloadUrl(downloadTarget.baseUrl, response.token);
+    return { type: "http" as const, resolvedFileName, mimeType, downloadTarget, downloadUrl };
+  }
+  const verify = (size: number) => {
+    if (active) checkPulseConnection(active, input.serverId);
+    if (size > MAX_SESSION_DOWNLOAD_BYTES)
+      throw new Error(
+        i18n.t("composer.errors.fileTooLarge", { fileName: resolvedFileName, size: "64 MB" }),
+      );
+  };
+  verify(response?.size ?? 0);
+  return { type: "session" as const, resolvedFileName, mimeType, verify };
+}
+
+// Expo's legacy resumable download follows redirects. Expo Fetch on Android
+// disables follow-ups in OkHttp for redirect:error. Stream large TLS files to disk.
+async function savePulseHttps(
+  url: string,
+  fileName: string,
+  verifyConnection: () => void,
+): Promise<string> {
+  if (!url.startsWith("https://")) throw new PulseNetworkError();
+  try {
+    const { fetch: nativeFetch } = await import("expo/fetch");
+    verifyConnection();
+    const response = await nativeFetch(url, { redirect: "error" });
+    if (!response.ok || response.redirected || !response.body) throw new PulseNetworkError();
+    const reader = response.body.getReader();
+    const target = resolveDownloadTargetFile(fileName);
+    target.create();
+    try {
+      await writeStream(target, reader);
+      return target.uri;
+    } catch (error) {
+      target.delete();
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+  } catch {
+    // Native errors may contain the temporary download URL.
+    throw new Error(i18n.t("downloads.failed"));
+  }
+}
+
 function generateDownloadId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -83,6 +188,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     path,
     daemonProfile,
     activeConnectionId,
+    isCurrentConnection,
     requestFileDownloadToken,
     readFile,
     saveFile = saveDownloadedBytes,
@@ -103,26 +209,28 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       activeDownloadId: id,
     }));
 
+    const verifyConnection = () => {
+      if (isPulseAndroid && !isCurrentConnection?.()) throw new PulseNetworkError();
+    };
     try {
-      const tokenResponse = await requestFileDownloadToken(path);
-      if (tokenResponse.error || !tokenResponse.token) {
-        throw new Error(tokenResponse.error ?? i18n.t("downloads.requestTokenFailed"));
-      }
-
-      const resolvedFileName = tokenResponse.fileName ?? fileName;
-      const downloadTarget = resolveDaemonDownloadTarget(daemonProfile, activeConnectionId);
-      if (!downloadTarget) {
+      verifyConnection();
+      const plan = await planDownload({
+        serverId,
+        daemonProfile,
+        activeConnectionId,
+        requestFileDownloadToken,
+        path,
+        fileName,
+      });
+      const { resolvedFileName, mimeType } = plan;
+      verifyConnection();
+      if (plan.type === "session") {
+        plan.verify(0);
         // Relay, SSH, socket and pipe hosts have no HTTP endpoint: read the file over the
         // session socket that is already connected (#543).
-        if (
-          typeof tokenResponse.size === "number" &&
-          tokenResponse.size > MAX_SESSION_DOWNLOAD_BYTES
-        ) {
-          throw new Error(
-            i18n.t("composer.errors.fileTooLarge", { fileName: resolvedFileName, size: "64 MB" }),
-          );
-        }
         const { bytes, size } = await readFile(path, MAX_SESSION_DOWNLOAD_BYTES);
+        verifyConnection();
+        plan.verify(size);
         // A daemon without a binary channel answers `encoding: "none"` for a binary file: no
         // content, real size. Never save that as a complete download.
         if (bytes.byteLength !== size) {
@@ -133,19 +241,21 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
         const savedUri = await saveFile({
           bytes,
           fileName: resolvedFileName,
-          mimeType: tokenResponse.mimeType,
+          mimeType,
         });
         get().completeDownload(id);
         if (savedUri !== null) {
-          await shareSavedFile(savedUri, tokenResponse.mimeType, resolvedFileName);
+          await shareSavedFile(savedUri, mimeType, resolvedFileName);
         }
         return;
       }
-      if (!downloadTarget.baseUrl) {
-        throw new Error(i18n.t("downloads.hostUnavailable"));
+      const { downloadTarget, downloadUrl } = plan;
+      if (isPulseAndroid) {
+        const uri = await savePulseHttps(downloadUrl, resolvedFileName, verifyConnection);
+        get().completeDownload(id);
+        await shareSavedFile(uri, mimeType, resolvedFileName);
+        return;
       }
-
-      const downloadUrl = buildDownloadUrl(downloadTarget.baseUrl, tokenResponse.token);
 
       if (isWeb) {
         const file = await fetchDownload(fetchFile, downloadUrl);
@@ -193,7 +303,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
 
       get().completeDownload(id);
 
-      await shareSavedFile(result.uri, tokenResponse.mimeType, resolvedFileName);
+      await shareSavedFile(result.uri, mimeType, resolvedFileName);
     } catch (error) {
       const message = error instanceof Error ? error.message : i18n.t("downloads.failed");
       get().failDownload(id, message);

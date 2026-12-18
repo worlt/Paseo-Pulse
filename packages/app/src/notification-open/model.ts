@@ -6,7 +6,7 @@ import type { NotificationOpenSource, NotificationTap } from "./source";
 export const WEB_NOTIFICATION_CLICK_EVENT = "paseo:web-notification-click";
 
 export type NotificationOpenTarget =
-  | { kind: "agent"; serverId: string; agentId: string }
+  | { kind: "agent"; serverId: string; agentId: string; workspaceId?: string }
   | { kind: "terminal"; serverId: string; workspaceId: string; terminalId: string }
   | {
       kind: "plugin";
@@ -86,7 +86,11 @@ export function parseNotificationOpenTarget(data: unknown): NotificationOpenTarg
 
 interface NotificationOpenRouterDeps {
   source: NotificationOpenSource;
-  openAgent: (target: { serverId: string; agentId: string }) => void;
+  resolveLocalTap?: (identifier: string) => Promise<NotificationOpenTarget | null>;
+  finishLocalTap?: (identifier: string) => Promise<unknown>;
+  pendingLocalTap?: () => Promise<string | null>;
+  retryLocalTap?: (identifier: string, retry: () => void, cancel: () => void) => void;
+  openAgent: (target: { serverId: string; agentId: string; workspaceId?: string }) => void;
   openRoute: (route: string) => void;
   openTerminal: (target: Extract<NotificationOpenTarget, { kind: "terminal" }>) => void;
   openPlugin?: (
@@ -98,36 +102,96 @@ interface NotificationOpenRouterDeps {
 export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
   const handledIds = new Set<string>();
   let launchTaken = false;
-  async function receive(tap: NotificationTap) {
-    if (handledIds.has(tap.id)) return;
+  let latestTap = 0;
+  async function receive(tap: NotificationTap, retrying = false) {
+    if (deps.resolveLocalTap && !tap.id) {
+      deps.source.acknowledge(tap);
+      return;
+    }
+    if (!retrying && handledIds.has(tap.id)) return;
     handledIds.add(tap.id);
+    const sequence = ++latestTap;
     await deps.whenReadyToNavigate();
-    const target = parseNotificationOpenTarget(tap.data);
-    if (target?.kind === "agent") {
-      deps.openAgent({ serverId: target.serverId, agentId: target.agentId });
-    } else if (target?.kind === "terminal") {
-      deps.openTerminal(target);
-    } else if (target?.kind === "plugin") {
-      if (deps.openPlugin) {
-        await deps.openPlugin(target);
-      } else {
+    const target = deps.resolveLocalTap
+      ? await deps.resolveLocalTap(tap.id).catch(() => null)
+      : parseNotificationOpenTarget(tap.data);
+    if (deps.resolveLocalTap && sequence !== latestTap) return;
+    const finish = () => {
+      void deps.finishLocalTap?.(tap.id).catch(() => undefined);
+    };
+    const offerRetry = () => {
+      deps.retryLocalTap?.(
+        tap.id,
+        () => {
+          if (sequence === latestTap) void receive(tap, true);
+        },
+        () => {
+          if (sequence === latestTap) finish();
+        },
+      );
+    };
+    async function dispatch() {
+      if (target?.kind === "agent") {
+        deps.openAgent({
+          serverId: target.serverId,
+          agentId: target.agentId,
+          ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        });
+      } else if (target?.kind === "terminal") {
+        deps.openTerminal(target);
+      } else if (target?.kind === "plugin") {
+        if (deps.openPlugin) {
+          await deps.openPlugin(target);
+        } else {
+          deps.openRoute(buildHostRootRoute(target.serverId));
+        }
+      } else if (target?.kind === "host") {
         deps.openRoute(buildHostRootRoute(target.serverId));
       }
-    } else if (target?.kind === "host") {
-      deps.openRoute(buildHostRootRoute(target.serverId));
     }
-    deps.source.acknowledge(tap);
+    try {
+      await dispatch();
+      if (deps.resolveLocalTap && sequence !== latestTap) return;
+      if (deps.resolveLocalTap) {
+        if (target) finish();
+        else offerRetry();
+      }
+    } catch (error) {
+      if (!deps.resolveLocalTap) throw error;
+      offerRetry();
+    }
+    if (!retrying) deps.source.acknowledge(tap);
   }
   return {
     start() {
+      const beforeLaunch = latestTap;
       const unsubscribe = deps.source.subscribe((tap) => {
         void receive(tap);
       });
       if (!launchTaken) {
         launchTaken = true;
-        void deps.source.takeLaunchTap().then((tap) => {
-          return tap ? receive(tap) : undefined;
-        });
+        void deps.source
+          .takeLaunchTap()
+          .then(async (tap) => {
+            if (deps.resolveLocalTap && latestTap !== beforeLaunch) return undefined;
+            if (tap) return receive(tap);
+            if (!deps.pendingLocalTap) return undefined;
+            await deps.whenReadyToNavigate();
+            const id = await deps.pendingLocalTap();
+            if (id && latestTap === beforeLaunch)
+              deps.retryLocalTap?.(
+                id,
+                () => {
+                  if (latestTap === beforeLaunch) void receive({ id, data: undefined }, true);
+                },
+                () => {
+                  if (latestTap === beforeLaunch)
+                    void deps.finishLocalTap?.(id).catch(() => undefined);
+                },
+              );
+            return undefined;
+          })
+          .catch(() => undefined);
       }
       return unsubscribe;
     },

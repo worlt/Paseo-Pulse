@@ -474,10 +474,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // Get serverId (fallback to agent's serverId if not provided)
     const resolvedServerId = serverId ?? context.serverId ?? "";
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
+    const isActive = useRetainedPanelActive();
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
     const sessionStreamHead = useSessionStore((state) =>
-      state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
+      isActive ? state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId) : undefined,
     );
     const streamHead = providedStreamHead ?? sessionStreamHead;
     const forkAgent = useForkAgent({ serverId: resolvedServerId, toast, readOnly });
@@ -485,15 +486,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (state) =>
         state.sessions[resolvedServerId]?.serverInfo?.features?.agentForkContextCursor === true,
     );
-    const timelineEpoch = useSessionStore(
-      (state) => state.sessions[resolvedServerId]?.agentTimelineCursor.get(agentId)?.epoch ?? null,
+    const timelineEpoch = useSessionStore((state) =>
+      isActive
+        ? (state.sessions[resolvedServerId]?.agentTimelineCursor.get(agentId)?.epoch ?? null)
+        : null,
     );
     const timelineRewindSeq = useSessionStore((state) => {
+      if (!isActive) return null;
       const rewind = state.sessions[resolvedServerId]?.agentTimelineLatestRewind.get(agentId);
       return rewind && rewind.epoch === timelineEpoch ? rewind.seq : null;
     });
     const isTimelineDetached = useSessionStore(
-      (state) => state.sessions[resolvedServerId]?.agentTimelineHasNewer.get(agentId) === true,
+      (state) =>
+        isActive && state.sessions[resolvedServerId]?.agentTimelineHasNewer.get(agentId) === true,
     );
 
     const workspaceRoot = context.cwd?.trim() || "";
@@ -521,7 +526,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         }
       : agentHistoryPagination;
 
-    const isActive = useRetainedPanelActive();
     const openInlineFile = useStableEvent(
       (location: WorkspaceFileLocation, disposition: OpenFileDisposition) => {
         if (onOpenWorkspaceFile) {

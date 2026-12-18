@@ -2816,6 +2816,36 @@ export const fr: TranslationResources = {
       empty: "Les panneaux de fichier apparaissent ici quand un plugin en ajoute un",
     },
     notifications: {
+      background: {
+        label: "Connexion en arrière-plan",
+        smart: "Intelligente · {{minutes}} min",
+        tasks: "Alertes des tâches du téléphone",
+        tasksHint:
+          "Les alertes nécessitent que le téléphone reçoive les événements de l’hôte. Une déconnexion en arrière-plan ou les restrictions d’énergie peut les bloquer. Relay ne fournit pas de notifications hors ligne.",
+        syncLabel: "Synchronisation des tâches du téléphone",
+        syncStart: "Synchroniser",
+        syncStop: "Arrêter la synchro",
+        syncTitle: "Synchronisation des tâches du téléphone en cours",
+        syncHint:
+          "Synchronise les tâches lancées depuis ce téléphone pendant 2 minutes d’activité maximum. La veille profonde et les limites d’alimentation peuvent suspendre le réseau. La synchronisation réessaie au réveil.",
+        syncEnded: "Synchronisation terminée, sans effet sur les tâches de l’ordinateur.",
+        syncUnavailable:
+          "Démarrage impossible. Vérifiez les tâches, la connexion, les notifications et l’économie d’énergie.",
+        retryOpen: "Vérifiez la connexion à l’hôte et réessayez d’ouvrir la notification.",
+        save: "Économie",
+        always: "Continue",
+        stopped: "Arrêtée",
+        smartHint:
+          "Reste connecté pendant la tâche et jusqu’à {{minutes}} min après la fin ou en attente de réponse.",
+        saveHint: "Déconnexion à la sortie et reconnexion au retour.",
+        alwaysHint: "Tente de rester en ligne même au repos. Consomme plus de batterie.",
+        stoppedHint:
+          "Choisissez un autre mode pour reprendre. Les tâches continuent sur l’ordinateur.",
+        limit:
+          "Notifications requises. Pause si batterie faible ou économie activée. Les alertes peuvent tarder.",
+        stop: "Arrêter la connexion",
+        failed: "Échec de l’enregistrement. Réessayez.",
+      },
       title: "Notifications",
       enabled: {
         label: "Activer les notifications",
@@ -3137,6 +3167,19 @@ export const fr: TranslationResources = {
       connectedHosts: "Hôtes connectés",
       offline: "Hors ligne",
       versionDiffers: "Version différente de celle de cet appareil",
+      mobileUpdates: {
+        onOpen: "Vérifier la version officielle à l’ouverture",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "Canal de publication",
         description:

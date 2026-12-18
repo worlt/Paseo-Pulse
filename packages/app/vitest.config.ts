@@ -165,6 +165,10 @@ export default defineConfig({
           format: "esm",
           platform: "neutral",
           external: ["i18next", "react-i18next"],
+          alias: {
+            "expo-constants": path.resolve(__dirname, "test-stubs/i18n-expo-constants.ts"),
+            "react-native": path.resolve(__dirname, "test-stubs/i18n-react-native.ts"),
+          },
           write: false,
         });
         return { code: result.outputFiles[0].text, map: null };

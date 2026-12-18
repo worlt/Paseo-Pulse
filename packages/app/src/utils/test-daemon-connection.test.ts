@@ -7,6 +7,11 @@ import {
 import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
 import { createHostLogger } from "@/runtime/host-logger";
 
+const pulse = vi.hoisted(() => ({ isPulseAndroid: false }));
+vi.mock("@/constants/build-profile", () => pulse);
+const network = vi.hoisted(() => ({ prepare: () => true, networkFor: vi.fn(() => "wifi-1") }));
+vi.mock("@/runtime/pulse-network-native", () => ({ pulseNetwork: () => network }));
+
 class FakeDaemonClient implements DaemonProbeClient {
   readonly lastError: string | null;
   private connected = false;
@@ -87,8 +92,132 @@ describe("test-daemon-connection connectToDaemon", () => {
   let probe: FakeDaemonProbe;
 
   beforeEach(() => {
+    pulse.isPulseAndroid = false;
     vi.stubGlobal("__DEV__", false);
     probe = new FakeDaemonProbe();
+  });
+
+  it("blocks an unconfirmed Pulse LAN probe before creating a client", async () => {
+    pulse.isPulseAndroid = true;
+    const { connectToDaemon } = await import("./test-daemon-connection");
+    await expect(
+      connectToDaemon(
+        { id: "direct:test", type: "directTcp", endpoint: "192.168.1.9:6767" },
+        undefined,
+        probe.deps,
+      ),
+    ).rejects.toThrow(/TLS/);
+    expect(probe.createdClients).toHaveLength(0);
+  });
+
+  it.each([undefined, "srv_probe_test"])(
+    "keeps upstream probes outside Pulse for %s",
+    async (serverId) => {
+      const { connectToDaemon } = await import("./test-daemon-connection");
+      await connectToDaemon(
+        { id: "lan", type: "directTcp", endpoint: "office.local:6767" },
+        { serverId },
+        probe.deps,
+      );
+      expect(probe.createdClients).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    "outside.invalid:6767",
+    "office.local:6767",
+    "192.168.1.9@outside.invalid:6767",
+    "172.32.1.4:6767",
+    "010.0.0.1:12",
+    "192.168.1.9:65536",
+    "[2001:db8::7]:44",
+  ])("refuses ambiguous or non-local %s before asking", async (endpoint) => {
+    pulse.isPulseAndroid = true;
+    const { confirmLan } = await import("@/runtime/pulse-network");
+    const ask = vi.fn(async () => true);
+    await expect(confirmLan(endpoint, ask)).rejects.toThrow(/TLS/);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it.each(["192.168.1.9:6767", "[fd12::1]:6767", "10.0.0.1:80"])(
+    "binds only a successful probe to its exact target and network %s",
+    async (endpoint) => {
+      pulse.isPulseAndroid = true;
+      const { connectToDaemon } = await import("./test-daemon-connection");
+      const { bindLan, checkPulseConnection, confirmLan, guardDaemonSocket } =
+        await import("@/runtime/pulse-network");
+      const connection = { id: "lan", type: "directTcp" as const, endpoint };
+      expect(await confirmLan(endpoint, async () => false)).toBeNull();
+      expect(() => checkPulseConnection(connection, "srv_probe_test")).toThrow(/TLS/);
+      const lanApproval = (await confirmLan(endpoint, async () => true))!;
+      const socket = vi.fn(() => {
+        throw new Error("mock transport");
+      });
+      const dial = guardDaemonSocket(socket, connection, null, lanApproval);
+      const result = await connectToDaemon(
+        connection,
+        { lanApproval, expectedServerId: null },
+        probe.deps,
+      );
+      expect(() => checkPulseConnection(connection, result.serverId)).toThrow(/TLS/);
+      bindLan(lanApproval, result.serverId);
+      expect(() => dial(result.client.config.url)).toThrow("mock transport");
+      expect(() => dial("ws://outside.invalid/ws")).toThrow(/TLS/);
+      await connectToDaemon(connection, { expectedServerId: result.serverId }, probe.deps);
+      expect(() => checkPulseConnection(connection, "other")).toThrow(/TLS/);
+      expect(() =>
+        checkPulseConnection({ ...connection, endpoint: "192.168.1.9:5000" }, result.serverId),
+      ).toThrow(/TLS/);
+      network.networkFor.mockReturnValueOnce("wifi-2");
+      expect(() => dial(result.client.config.url)).toThrow(/TLS/);
+      expect(() => dial(result.client.config.url)).toThrow(/TLS/);
+      expect(socket).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("never retries a TLS failure over plaintext", async () => {
+    pulse.isPulseAndroid = true;
+    const { connectToDaemon } = await import("./test-daemon-connection");
+    probe.nextConnectError = new Error("TLS handshake failed");
+    await expect(
+      connectToDaemon(
+        { id: "tls", type: "directTcp", endpoint: "office.invalid:443", useTls: true },
+        undefined,
+        probe.deps,
+      ),
+    ).rejects.toThrow(/TLS/);
+    expect(probe.createdConfigs().map((config) => config.url)).toEqual(["wss://office.invalid/ws"]);
+  });
+
+  it("rejects a network change while the confirmation is open", async () => {
+    pulse.isPulseAndroid = true;
+    const { confirmLan } = await import("@/runtime/pulse-network");
+    await expect(
+      confirmLan("192.168.1.9:6767", async () => {
+        network.networkFor.mockReturnValueOnce("wifi-2");
+        return true;
+      }),
+    ).rejects.toThrow(/TLS/);
+  });
+
+  it("keeps protected relay pairing and rejects a plaintext relay or WSS downgrade", async () => {
+    pulse.isPulseAndroid = true;
+    const { connectToDaemon } = await import("./test-daemon-connection");
+    const relay = {
+      id: "relay",
+      type: "relay" as const,
+      relayEndpoint: "relay.invalid:443",
+      daemonPublicKeyB64: "fake",
+      minimumSecurityMode: "protected" as const,
+    };
+    await expect(
+      connectToDaemon({ ...relay, useTls: false }, { serverId: "srv_probe_test" }, probe.deps),
+    ).rejects.toThrow(/TLS/);
+    const { client } = await connectToDaemon(relay, { serverId: "srv_probe_test" }, probe.deps);
+    expect(client.config.e2ee).toMatchObject({ enabled: true, minimumMode: "protected" });
+    expect(client.config.url).toMatch(/^wss:/);
+    expect(() => client.config.webSocketFactory!("ws://relay.invalid/ws")).toThrow(/TLS/);
+    expect(probe.createdClients).toHaveLength(1);
   });
 
   it.each([undefined, "srv_probe_test"])(
@@ -97,10 +226,11 @@ describe("test-daemon-connection connectToDaemon", () => {
       const { connectToDaemon } = await import("./test-daemon-connection");
       const result = await connectToDaemon(
         { id: "direct:test", type: "directTcp", endpoint: "localhost:6767" },
-        { serverId },
+        { serverId, expectedServerId: serverId ?? null },
         probe.deps,
       );
       try {
+        expect(result.client.config.expectedServerId).toBe(serverId ?? null);
         result.client.config.logger!.error({ err: new Error("socket closed") }, "connection_error");
         const record = JSON.parse(probe.diagnosticLines[0]!.slice("connection_error ".length));
         expect(record.serverId).toBe("srv_probe_test");

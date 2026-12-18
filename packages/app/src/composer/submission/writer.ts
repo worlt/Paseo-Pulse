@@ -1,4 +1,9 @@
 import type { MessageSubmissionWriter } from "@/composer/actions";
+import { isPulseAndroid } from "@/constants/build-profile";
+import { queryClient } from "@/data/query-client";
+import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
+import { recordSubmission } from "@/push-notifications/pulse-tasks";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import {
   appendSubmittedUserMessage,
@@ -59,6 +64,24 @@ function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmis
   };
 }
 
+function pulseWriter(serverId: string) {
+  const host =
+    isPulseAndroid &&
+    getHostRuntimeStore()
+      .getHosts()
+      .find((item) => item.serverId === serverId);
+  return (agentId: string, id: string | undefined, rejected = false) => {
+    if (!host) return;
+    const settings = queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY);
+    if (
+      !rejected &&
+      (settings?.pulseTaskAlerts === false || settings?.notifications.enabled === false)
+    )
+      return;
+    void recordSubmission(host, agentId, id, rejected).catch(() => undefined);
+  };
+}
+
 export function createMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
   const supportsTrackedMessageSubmissions =
     useSessionStore.getState().sessions[serverId]?.serverInfo?.features
@@ -67,13 +90,21 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
     // COMPAT(canonicalSubmittedPrompts): added in v0.2.6; remove the gate after 2027-01-31 once daemon floor >= v0.2.6.
     return createUntrackedMessageSubmissionWriter(serverId);
   }
+  const track = pulseWriter(serverId);
   return {
-    begin: (agentId, message, options) =>
-      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options),
+    begin: (agentId, message, options) => {
+      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options);
+      track(agentId, message.clientMessageId);
+    },
     accept: (agentId, clientMessageId) =>
       useSessionStore.getState().acceptAgentMessageSubmission(serverId, agentId, clientMessageId),
-    reject: (agentId, clientMessageId) =>
-      useSessionStore.getState().rejectAgentMessageSubmission(serverId, agentId, clientMessageId),
+    reject: (agentId, clientMessageId) => {
+      const result = useSessionStore
+        .getState()
+        .rejectAgentMessageSubmission(serverId, agentId, clientMessageId);
+      if (result === "rejected") track(agentId, clientMessageId, true);
+      return result;
+    },
   };
 }
 
@@ -82,5 +113,9 @@ export function handoffCreatedAgentMessageSubmission(
   agentId: string,
   message: UserMessageItem,
 ): boolean {
+  if (
+    useSessionStore.getState().sessions[serverId]?.serverInfo?.features?.canonicalSubmittedPrompts
+  )
+    pulseWriter(serverId)(agentId, message.clientMessageId);
   return useSessionStore.getState().handoffCreatedAgentUserMessage(serverId, agentId, message);
 }

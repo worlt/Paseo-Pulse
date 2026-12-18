@@ -147,7 +147,14 @@ export default {
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
-      permissions: buildProfile.androidPermissions,
+      permissions: isPulse
+        ? [
+            ...buildProfile.androidPermissions,
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+          ]
+        : buildProfile.androidPermissions,
       package: variant.packageId,
       versionCode: variant.versionCode ?? nativeReleaseVersion.androidVersionCode,
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
@@ -161,6 +168,8 @@ export default {
     },
     plugins: [
       "./modules/paseo-hardware-keyboard/app.plugin",
+      ...(isPulse ? ["./plugins/with-pulse-sync"] : []),
+      ...(isPulse ? ["./plugins/with-pulse-backup-exclusions"] : []),
       "expo-router",
       ...(isPulse ? [["expo-dev-client", { addGeneratedScheme: false }]] : []),
       withPasteInput,
@@ -218,6 +227,7 @@ export default {
       autolinkingModuleResolution: true,
     },
     extra: {
+      pulse: isPulse,
       fdroidBuild: isFdroidBuild,
       profileBuild: isProfileBuild,
       watchdogBuild: isWatchdogBuild,

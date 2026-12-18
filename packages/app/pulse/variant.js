@@ -1,5 +1,5 @@
 // Independent, monotonically increasing Android build number, including same-tag fixes.
-const versionCode = 1;
+const versionCode = 16;
 
 module.exports = {
   name: "Paseo Pulse",
@@ -8,7 +8,7 @@ module.exports = {
   versionCode,
   icon: "./pulse/icon.png",
   adaptiveIcon: {
-    backgroundColor: "#101D35",
+    backgroundColor: "#000000",
     foregroundImage: "./pulse/foreground.png",
     monochromeImage: "./pulse/monochrome.png",
   },

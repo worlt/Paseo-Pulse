@@ -657,6 +657,8 @@ export interface DaemonClientConfig {
    * The default keeps public SDK snapshot entries expanded. */
   providerSnapshots?: "wire";
   sessionPermissions?: import("@getpaseo/protocol/messages").DaemonPermission[];
+  /** Bind a known host, or pass null to learn it on the first handshake. Omit for unbound clients. */
+  expectedServerId?: string | null;
   url: string;
   clientId: string;
   /** Create one cache for the confirmed daemon identity, retained for this client lifetime. */
@@ -1448,9 +1450,46 @@ function toTimeoutError(error: unknown, label: string, timeoutMs: number): Error
   return error instanceof Error ? error : new Error(String(error));
 }
 
+// Retain the original deadline when the host changes how timers are delivered.
+// Only connection maintenance uses this clock. RPCs and other app timers are independent.
+type ScheduleConnectionTimer = (callback: () => void, delay: number) => () => void;
+const scheduleJsTimer: ScheduleConnectionTimer = (callback, delay) => {
+  const id = setTimeout(callback, delay);
+  return () => clearTimeout(id);
+};
+
+class ConnectionTimer {
+  private cancelPending?: () => void;
+  private readonly due: number;
+  constructor(
+    private readonly callback: () => void,
+    delay: number,
+    schedule: ScheduleConnectionTimer,
+  ) {
+    this.due = Date.now() + delay;
+    this.move(schedule);
+  }
+  move(schedule: ScheduleConnectionTimer) {
+    this.cancelPending?.();
+    const cancel = schedule(
+      () => {
+        if (this.cancelPending !== cancel) return;
+        this.cancelPending = undefined;
+        this.callback();
+      },
+      Math.max(0, this.due - Date.now()),
+    );
+    this.cancelPending = cancel;
+  }
+  cancel() {
+    this.cancelPending?.();
+    this.cancelPending = undefined;
+  }
+}
+
 interface ConnectionAttempt {
   startedAt: number;
-  timeout: ReturnType<typeof setTimeout> | null;
+  timeout: ConnectionTimer | null;
 }
 
 const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
@@ -1465,6 +1504,8 @@ const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_LIVENESS_TIMEOUT_MS = 5000;
 const LIVENESS_HEARTBEAT_INTERVAL_MS = 10_000;
+// Leave room for a 15s pong timeout within the existing 45s lease.
+const BACKGROUND_HEARTBEAT_INTERVAL_MS = 20_000;
 const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
 // Window of each check after the app returns to the foreground. A socket that silently died
 // while the app was suspended stays OPEN and accepts sends, so only inbound frames prove it.
@@ -1654,7 +1695,7 @@ interface PingProbe {
   promise: Promise<number>;
   resolve: (value: number) => void;
   reject: (error: Error) => void;
-  timeoutHandle: ReturnType<typeof setTimeout>;
+  timeoutHandle: ConnectionTimer;
   startedAt: number;
   // Wall clock, which keeps running while the OS has JS suspended; perfNow may not.
   startedAtWallMs: number;
@@ -1795,10 +1836,11 @@ export class DaemonClientCore {
   private waiters: Set<Waiter<unknown>> = new Set();
   private checkoutStatusInFlight: Map<string, Promise<CheckoutStatusPayload>> = new Map();
   private connectionListeners: Set<(status: ConnectionState) => void> = new Set();
-  private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimeout: ConnectionTimer | null = null;
   private connectionAttempt: ConnectionAttempt | null = null;
-  private pendingGenericTransportErrorTimeout: ReturnType<typeof setTimeout> | null = null;
+  private pendingGenericTransportErrorTimeout: ConnectionTimer | null = null;
   private reconnectAttempt = 0;
+  private activity: "foreground" | "background" | "suspended" = "foreground";
   private traceConnectionAttempt = 0;
   private shouldReconnect = true;
   private connectPromise: Promise<void> | null = null;
@@ -1855,7 +1897,7 @@ export class DaemonClientCore {
   private runtimeMetrics: DaemonClientRuntimeMetrics | null = null;
   private pingProbe: PingProbe | null = null;
   private readonly pongWaiters = new Set<PongWaiter>();
-  private livenessHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  private livenessHeartbeatTimer: ConnectionTimer | null = null;
   private lastLivenessRttMs: number | null = null;
   private consecutiveLivenessFailures = 0;
 
@@ -1929,6 +1971,7 @@ export class DaemonClientCore {
   // ============================================================================
 
   async connect(): Promise<void> {
+    if (this.activity === "suspended") throw new Error("Connection suspended");
     if (this.connectionState.status === "disposed") {
       throw new Error("Daemon client is disposed");
     }
@@ -1972,7 +2015,7 @@ export class DaemonClientCore {
     // This attempt supersedes any retry the last disconnect scheduled. Left
     // armed, that retry would tear down the connection this attempt opens.
     if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout.cancel();
       this.reconnectTimeout = null;
     }
 
@@ -2055,7 +2098,7 @@ export class DaemonClientCore {
         transport.onOpen(() => {
           this.traceInstant("paseo.connection.open");
           if (this.pendingGenericTransportErrorTimeout) {
-            clearTimeout(this.pendingGenericTransportErrorTimeout);
+            this.pendingGenericTransportErrorTimeout.cancel();
             this.pendingGenericTransportErrorTimeout = null;
           }
           this.lastErrorValue = null;
@@ -2068,7 +2111,7 @@ export class DaemonClientCore {
             ),
           });
           if (this.pendingGenericTransportErrorTimeout) {
-            clearTimeout(this.pendingGenericTransportErrorTimeout);
+            this.pendingGenericTransportErrorTimeout.cancel();
             this.pendingGenericTransportErrorTimeout = null;
           }
           const rejection = this.helloRejectionValue ?? helloRejectionFromLegacyClose(event);
@@ -2105,27 +2148,31 @@ export class DaemonClientCore {
           if (isGeneric) {
             this.lastErrorValue ??= reason;
             if (!this.pendingGenericTransportErrorTimeout) {
-              this.pendingGenericTransportErrorTimeout = setTimeout(() => {
-                this.pendingGenericTransportErrorTimeout = null;
-                if (
-                  this.connectionState.status === "connected" ||
-                  this.connectionState.status === "connecting"
-                ) {
-                  this.lastErrorValue = reason;
-                  this.scheduleReconnect({
-                    reason,
-                    failure: event instanceof Error ? event : undefined,
-                    event: "TRANSPORT_ERROR",
-                    reasonCode: "transport_error",
-                  });
-                }
-              }, 250);
+              this.pendingGenericTransportErrorTimeout = new ConnectionTimer(
+                () => {
+                  this.pendingGenericTransportErrorTimeout = null;
+                  if (
+                    this.connectionState.status === "connected" ||
+                    this.connectionState.status === "connecting"
+                  ) {
+                    this.lastErrorValue = reason;
+                    this.scheduleReconnect({
+                      reason,
+                      failure: event instanceof Error ? event : undefined,
+                      event: "TRANSPORT_ERROR",
+                      reasonCode: "transport_error",
+                    });
+                  }
+                },
+                250,
+                this.scheduleTimer,
+              );
             }
             return;
           }
 
           if (this.pendingGenericTransportErrorTimeout) {
-            clearTimeout(this.pendingGenericTransportErrorTimeout);
+            this.pendingGenericTransportErrorTimeout.cancel();
             this.pendingGenericTransportErrorTimeout = null;
           }
           this.lastErrorValue = reason;
@@ -2217,7 +2264,7 @@ export class DaemonClientCore {
     this.shouldReconnect = false;
     this.rejectConnect(new Error("Daemon client closed"));
     if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout.cancel();
       this.reconnectTimeout = null;
     }
     this.clearConnectionAttempt();
@@ -2245,7 +2292,51 @@ export class DaemonClientCore {
     );
   }
 
-  ensureConnected(options?: { verify?: boolean }): void {
+  private lastRecoveryAt = Number.NEGATIVE_INFINITY;
+  private lastPingAt = Number.NEGATIVE_INFINITY;
+
+  private canAdvanceRetry() {
+    return (
+      this.connectionState.status === "disconnected" &&
+      (this.reconnectAttempt === 0 || (this.reconnectAttempt === 1 && !!this.reconnectTimeout))
+    );
+  }
+
+  private canRecoverNetwork(restored?: boolean, syncCheck?: boolean) {
+    // A sync tick only fills a gap left by a paused heartbeat. It must never
+    // reset retry backoff or consume the next real network restoration signal.
+    if (syncCheck) {
+      const since = Date.now() - this.lastPingAt;
+      return (
+        this.activity === "background" &&
+        this.connectionState.status === "connected" &&
+        this.config.reconnect?.enabled !== false &&
+        (since < 0 || since >= 12_000)
+      );
+    }
+    // A restoration can pull the first scheduled retry forward once. It must
+    // neither replace a handshake in flight nor renew an exhausted budget.
+    if (restored && this.activity === "background" && this.connectionState.status !== "connected") {
+      if (!this.canAdvanceRetry()) return false;
+    }
+    if (restored && this.connectionState.status === "connected") {
+      const now = Date.now();
+      const elapsed = now - this.lastRecoveryAt;
+      if (elapsed >= 0 && elapsed < 1500) return false;
+      this.lastRecoveryAt = now;
+    }
+    return (
+      this.activity === "foreground" ||
+      (this.activity === "background" && restored && this.config.reconnect?.enabled !== false)
+    );
+  }
+
+  ensureConnected(options?: {
+    verify?: boolean;
+    networkRestored?: boolean;
+    syncCheck?: boolean;
+  }): void {
+    if (!this.canRecoverNetwork(options?.networkRestored, options?.syncCheck)) return;
     if (this.connectionState.status === "disposed") {
       return;
     }
@@ -2256,7 +2347,7 @@ export class DaemonClientCore {
       if (options?.verify) this.verifyConnectionOnForeground();
       return;
     }
-    if (options?.verify) this.reconnectAttempt = 0;
+    if (options?.verify && this.activity === "foreground") this.reconnectAttempt = 0;
     if (this.connectionState.status === "connecting") {
       if (
         options?.verify &&
@@ -3162,13 +3253,14 @@ export class DaemonClientCore {
       promise,
       resolve: (value) => resolveProbe?.(value),
       reject: (error) => rejectProbe?.(error),
-      timeoutHandle: setTimeout(expire, timeoutMs),
+      timeoutHandle: new ConnectionTimer(expire, timeoutMs, this.scheduleTimer),
       receivedActivity: false,
       startedAt,
       startedAtWallMs: Date.now(),
       role: params.role,
     };
     this.pingProbe = probe;
+    this.lastPingAt = probe.startedAtWallMs;
 
     const rejectSend = (error: unknown) => {
       if (this.pingProbe !== probe) return;
@@ -3188,6 +3280,7 @@ export class DaemonClientCore {
 
   private startLivenessHeartbeat(): void {
     this.stopLivenessHeartbeat();
+    this.lastPingAt = Number.NEGATIVE_INFINITY;
     this.lastLivenessRttMs = null;
     this.scheduleNextLivenessHeartbeat();
   }
@@ -3196,7 +3289,7 @@ export class DaemonClientCore {
     if (!this.livenessHeartbeatTimer) {
       return;
     }
-    clearTimeout(this.livenessHeartbeatTimer);
+    this.livenessHeartbeatTimer.cancel();
     this.livenessHeartbeatTimer = null;
   }
 
@@ -3208,10 +3301,16 @@ export class DaemonClientCore {
     ) {
       return;
     }
-    this.livenessHeartbeatTimer = setTimeout(() => {
-      this.livenessHeartbeatTimer = null;
-      this.tickLivenessHeartbeat();
-    }, LIVENESS_HEARTBEAT_INTERVAL_MS);
+    this.livenessHeartbeatTimer = new ConnectionTimer(
+      () => {
+        this.livenessHeartbeatTimer = null;
+        this.tickLivenessHeartbeat();
+      },
+      this.scheduleTimer === scheduleJsTimer
+        ? LIVENESS_HEARTBEAT_INTERVAL_MS
+        : BACKGROUND_HEARTBEAT_INTERVAL_MS,
+      this.scheduleTimer,
+    );
   }
 
   /**
@@ -8530,7 +8629,7 @@ export class DaemonClientCore {
   private cleanupTransport(): void {
     this.clearConnectionAttempt();
     if (this.pendingGenericTransportErrorTimeout) {
-      clearTimeout(this.pendingGenericTransportErrorTimeout);
+      this.pendingGenericTransportErrorTimeout.cancel();
       this.pendingGenericTransportErrorTimeout = null;
     }
     for (const cleanup of this.transportCleanup) {
@@ -8545,21 +8644,25 @@ export class DaemonClientCore {
 
   private armHandshakeTimeout(attempt: ConnectionAttempt): void {
     const timeoutMs = Math.max(1, this.config.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
-    attempt.timeout = setTimeout(() => {
-      if (this.connectionAttempt !== attempt) return;
-      this.disposeTransport(1001, "Connection timed out");
-      this.scheduleReconnect({
-        reason: "Connection timed out",
-        event: "CONNECT_TIMEOUT",
-        reasonCode: "connect_timeout",
-      });
-    }, timeoutMs);
+    attempt.timeout = new ConnectionTimer(
+      () => {
+        if (this.connectionAttempt !== attempt) return;
+        this.disposeTransport(1001, "Connection timed out");
+        this.scheduleReconnect({
+          reason: "Connection timed out",
+          event: "CONNECT_TIMEOUT",
+          reasonCode: "connect_timeout",
+        });
+      },
+      timeoutMs,
+      this.scheduleTimer,
+    );
   }
 
   private clearConnectionAttempt(): void {
     const attempt = this.connectionAttempt;
     if (!attempt) return;
-    if (attempt.timeout !== null) clearTimeout(attempt.timeout);
+    if (attempt.timeout !== null) attempt.timeout.cancel();
     this.connectionAttempt = null;
   }
 
@@ -8902,10 +9005,62 @@ export class DaemonClientCore {
     }
   }
 
+  private scheduleTimer: ScheduleConnectionTimer = scheduleJsTimer;
+
+  // Keep subscription ownership across sleep. Permanent close still disposes the client.
+  setConnectionActivity(
+    activity: "foreground" | "background" | "suspended",
+    schedule?: ScheduleConnectionTimer,
+  ): void {
+    if (this.connectionState.status === "disposed") return;
+    const timer = activity === "background" && schedule ? schedule : scheduleJsTimer;
+    if (timer !== this.scheduleTimer) {
+      this.scheduleTimer = timer;
+      this.livenessHeartbeatTimer?.move(timer);
+      this.pingProbe?.timeoutHandle.move(timer);
+      this.connectionAttempt?.timeout?.move(timer);
+      this.pendingGenericTransportErrorTimeout?.move(timer);
+      this.reconnectTimeout?.move(timer);
+    }
+    if (activity === this.activity) return;
+    const previousActivity = this.activity;
+    this.activity = activity;
+    if (activity === "suspended") {
+      this.reconnectAttempt = 0;
+      this.disposeTransport(1000, "Suspended");
+      this.scheduleReconnect({ reason: "Suspended" });
+    } else if (activity === "background" && previousActivity === "suspended") {
+      this.ensureConnected({ verify: true, networkRestored: true });
+    } else if (activity === "background" && this.reconnectTimeout) {
+      this.reconnectTimeout.cancel();
+      this.reconnectTimeout = null;
+      this.reconnectAttempt = 0;
+      this.emitDisconnectedStateForReconnect(this.lastErrorValue ?? undefined, undefined);
+      this.armReconnectTimer();
+    }
+  }
+
+  private retryDelay(): number | null {
+    if (
+      !this.shouldReconnect ||
+      this.config.reconnect?.enabled === false ||
+      this.activity === "suspended"
+    )
+      return null;
+    if (this.activity === "background") {
+      return [15000, 30000, 60000, 120000][this.reconnectAttempt] ?? null;
+    }
+    const base = this.config.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
+    return Math.min(
+      base * 2 ** this.reconnectAttempt,
+      this.config.reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS,
+    );
+  }
+
   setReconnectEnabled(enabled: boolean): void {
     this.config = { ...this.config, reconnect: { ...this.config.reconnect, enabled } };
     if (!enabled && this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout.cancel();
       this.reconnectTimeout = null;
     }
   }
@@ -8920,7 +9075,7 @@ export class DaemonClientCore {
   }): void {
     this.clearConnectionAttempt();
     if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout.cancel();
       this.reconnectTimeout = null;
     }
     const wasDisposed = this.connectionState.status === "disposed";
@@ -8960,7 +9115,7 @@ export class DaemonClientCore {
       return;
     }
     this.emitDisconnectedStateForReconnect(reason, input);
-    if (!this.shouldReconnect || this.config.reconnect?.enabled === false) {
+    if (this.retryDelay() === null) {
       this.rejectConnect(
         this.helloRejectionValue
           ? createHelloRejectedError(this.helloRejectionValue)
@@ -8969,7 +9124,7 @@ export class DaemonClientCore {
       return;
     }
 
-    if (input?.immediate) {
+    if (input?.immediate && this.activity === "foreground") {
       void this.attemptConnect();
       return;
     }
@@ -8980,24 +9135,14 @@ export class DaemonClientCore {
     reason: string | undefined,
     input: { reason?: string; event?: string; reasonCode?: string; failure?: Error } | undefined,
   ): void {
+    const delay = this.retryDelay();
     this.updateConnectionState(
       {
         status: "disconnected",
         ...(input?.failure && "code" in input.failure && typeof input.failure.code === "string"
           ? { failureCode: input.failure.code }
           : {}),
-        ...(this.shouldReconnect && this.config.reconnect?.enabled !== false
-          ? {
-              nextRetryAt: new Date(
-                Date.now() +
-                  Math.min(
-                    (this.config.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS) *
-                      2 ** this.reconnectAttempt,
-                    this.config.reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS,
-                  ),
-              ).toISOString(),
-            }
-          : {}),
+        ...(delay === null ? {} : { nextRetryAt: new Date(Date.now() + delay).toISOString() }),
         ...(reason ? { reason } : {}),
       },
       {
@@ -9010,21 +9155,24 @@ export class DaemonClientCore {
 
   private armReconnectTimer(): void {
     const attempt = this.reconnectAttempt;
-    const baseDelay = this.config.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;
-    const maxDelay = this.config.reconnect?.maxDelayMs ?? DEFAULT_RECONNECT_MAX_DELAY_MS;
-    const delay = Math.min(baseDelay * 2 ** attempt, maxDelay);
+    const delay = this.retryDelay();
+    if (delay === null) return;
     this.traceInstant("paseo.connection.reconnect", {
       attempt: String(attempt),
       delayMs: String(delay),
     });
     this.reconnectAttempt = attempt + 1;
-    this.reconnectTimeout = setTimeout(() => {
-      this.reconnectTimeout = null;
-      if (!this.shouldReconnect) {
-        return;
-      }
-      this.attemptConnect();
-    }, delay);
+    this.reconnectTimeout = new ConnectionTimer(
+      () => {
+        this.reconnectTimeout = null;
+        if (!this.shouldReconnect) {
+          return;
+        }
+        this.attemptConnect();
+      },
+      delay,
+      this.scheduleTimer,
+    );
   }
 
   private resolvePingProbe(): void {
@@ -9033,7 +9181,7 @@ export class DaemonClientCore {
       return;
     }
     this.pingProbe = null;
-    clearTimeout(probe.timeoutHandle);
+    probe.timeoutHandle.cancel();
     probe.resolve(perfNow() - probe.startedAt);
   }
 
@@ -9043,7 +9191,7 @@ export class DaemonClientCore {
       return;
     }
     this.pingProbe = null;
-    clearTimeout(probe.timeoutHandle);
+    probe.timeoutHandle.cancel();
     probe.reject(error);
   }
 
@@ -9131,6 +9279,17 @@ export class DaemonClientCore {
     if (consumerMessage.type === "status") {
       const serverInfo = this.codec.parseServerInfo(consumerMessage.payload);
       if (serverInfo) {
+        // Check before publishing connected, restoring subscriptions or draining pending RPCs.
+        const expected =
+          this.config.expectedServerId === null
+            ? this.destinationServerId
+            : this.config.expectedServerId;
+        if (expected !== undefined && serverInfo.serverId !== expected) {
+          const reason = "Connection reached a different host";
+          this.disposeTransport(4003, reason);
+          this.scheduleReconnect({ reason, event: "SERVER_ID_MISMATCH" });
+          return;
+        }
         this.applyServerFrameNegotiation(serverInfo);
         this.lastServerInfoMessage = serverInfo;
         this.destinationServerId = serverInfo.serverId;

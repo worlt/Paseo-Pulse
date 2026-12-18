@@ -11,6 +11,42 @@ import { selectVisibleAgentIds } from "../screens/workspace/visible-agent-ids";
 
 Object.assign(globalThis, { indexedDB, IDBKeyRange });
 
+it("reuses unchanged workspace projections when switching an agent tab", async () => {
+  const storage: StateStorage = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  const store = createWorkspaceLayoutStore(undefined, storage);
+  await store.persist.rehydrate();
+  const firstTab = store.getState().openTab({
+    workspaceKey: "server:active",
+    target: { kind: "agent", agentId: "first" },
+    intent: "reveal",
+  });
+  store.getState().openTab({
+    workspaceKey: "server:active",
+    target: { kind: "agent", agentId: "second" },
+    intent: "reveal",
+  });
+  store.getState().openTab({
+    workspaceKey: "server:other",
+    target: { kind: "agent", agentId: "other" },
+    intent: "reveal",
+  });
+  const project = store.persist.getOptions().partialize!;
+  const before = project(store.getState());
+  store.getState().focusTab("server:active", firstTab!);
+  const after = project(store.getState());
+  expect(after.layoutByWorkspace["server:other"]).toBe(before.layoutByWorkspace["server:other"]);
+  expect(after.layoutByWorkspace["server:active"]).not.toBe(
+    before.layoutByWorkspace["server:active"],
+  );
+  expect(after.layoutByWorkspace["server:active"]).toEqual(
+    store.getState().layoutByWorkspace["server:active"],
+  );
+});
+
 it("skips unchanged reconciliations and immediately saves real layout changes", async () => {
   const values = new Map<string, string>();
   let writes = 0;

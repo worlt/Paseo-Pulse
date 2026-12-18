@@ -2,24 +2,67 @@
 const sharp = require("sharp");
 const { join } = require("node:path");
 
-// A terminal prompt followed by a pulse trace. Keep the adaptive mark inside the mask.
-function render(file, size, scale, singleColor, background) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="-54 -54 108 108">
-    ${background ? '<rect x="-54" y="-54" width="108" height="108" fill="#101D35"/>' : ""}
-    <g transform="scale(${scale})" fill="none" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M-23 -11 L-12 0 L-23 11" stroke="#fff" stroke-width="6.5"/>
-      <path d="M-6 6 H0 L6 -17 L13 16 L18 1 H25" stroke="${singleColor ? "#fff" : "#48E7C8"}" stroke-width="5.5"/>
-    </g>
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toFile(join(__dirname, file));
+// icon-source.png is the user-approved, black-background artwork.
+// Keep black as transparency for Android's adaptive and notification masks.
+const source = join(__dirname, "icon-source.png");
+const CANVAS_SIZE = 1024;
+const ARTWORK_SIZE = Math.round(CANVAS_SIZE * 0.68);
+const PADDING_BEFORE = Math.floor((CANVAS_SIZE - ARTWORK_SIZE) / 2);
+const PADDING_AFTER = CANVAS_SIZE - ARTWORK_SIZE - PADDING_BEFORE;
+
+async function renderMask(artwork, file, size) {
+  const { data, info } = await sharp(artwork)
+    .resize(size, size, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const alpha = Buffer.alloc(info.width * info.height);
+
+  for (let pixel = 0; pixel < alpha.length; pixel += 1) {
+    const offset = pixel * info.channels;
+    alpha[pixel] = Math.max(data[offset], data[offset + 1], data[offset + 2]);
+  }
+
+  await sharp({
+    create: {
+      width: info.width,
+      height: info.height,
+      channels: 3,
+      background: { r: 255, g: 255, b: 255 },
+    },
+  })
+    .joinChannel(alpha, {
+      raw: { width: info.width, height: info.height, channels: 1 },
+    })
+    .png()
+    .toFile(join(__dirname, file));
 }
 
-Promise.all([
-  render("icon.png", 1024, 1.36, false, true),
-  render("foreground.png", 1024, 1, false, false),
-  render("monochrome.png", 1024, 1, true, false),
-  render("notification.png", 96, 1.68, true, false),
-]).catch((error) => {
+async function main() {
+  const resizedArtwork = await sharp(source)
+    .resize(ARTWORK_SIZE, ARTWORK_SIZE, { fit: "fill" })
+    .png()
+    .toBuffer();
+  const artwork = await sharp(resizedArtwork)
+    .extend({
+      top: PADDING_BEFORE,
+      bottom: PADDING_AFTER,
+      left: PADDING_BEFORE,
+      right: PADDING_AFTER,
+      background: { r: 0, g: 0, b: 0 },
+    })
+    .png()
+    .toBuffer();
+
+  await Promise.all([
+    sharp(artwork).png().toFile(join(__dirname, "icon.png")),
+    renderMask(artwork, "foreground.png", CANVAS_SIZE),
+    renderMask(artwork, "monochrome.png", CANVAS_SIZE),
+    renderMask(artwork, "notification.png", 96),
+  ]);
+}
+
+main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

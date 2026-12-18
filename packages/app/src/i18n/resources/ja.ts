@@ -2784,6 +2784,33 @@ export const ja: TranslationResources = {
       empty: "プラグインがファイルパネルを追加すると、ここに表示されます",
     },
     notifications: {
+      background: {
+        label: "バックグラウンド接続",
+        smart: "スマート · {{minutes}}分",
+        tasks: "スマホのタスク通知",
+        tasksHint:
+          "タスク通知にはホストからのイベント受信が必要です。画面ロック中の切断や省電力制限で届かないことがあります。Relay はオフライン通知を行いません。",
+        syncLabel: "スマホのタスク同期",
+        syncStart: "今すぐ同期",
+        syncStop: "同期を停止",
+        syncTitle: "スマホのタスクの進捗を同期中",
+        syncHint:
+          "この端末から開始したタスクを、稼働時間で最長2分間同期します。深いスリープや省電力制限でネットワークが一時停止する場合があり、復帰後に再試行します。",
+        syncEnded: "同期が終了しました。パソコンのタスクには影響しません。",
+        syncUnavailable:
+          "同期を開始できません。実行中のタスク、接続、通知、省電力設定を確認してください。",
+        retryOpen: "通知を開けません。ホストとの接続を確認して再試行してください。",
+        save: "省電力",
+        always: "常時接続",
+        stopped: "停止中",
+        smartHint: "実行中と、終了または入力待ちから最大{{minutes}}分間接続します。",
+        saveHint: "アプリを離れると切断し、戻ると再接続します。",
+        alwaysHint: "待機中も接続を試みます。電池消費が増えます。",
+        stoppedHint: "別のモードで再開できます。パソコンの処理は続きます。",
+        limit: "通知の許可が必要です。低残量・省電力時は停止し、通知が遅れる場合があります。",
+        stop: "接続を停止",
+        failed: "保存できません。再試行してください。",
+      },
       title: "通知",
       enabled: {
         label: "通知を有効にする",
@@ -3096,6 +3123,19 @@ export const ja: TranslationResources = {
       connectedHosts: "接続されているホスト",
       offline: "オフライン",
       versionDiffers: "このデバイスとバージョンが異なります",
+      mobileUpdates: {
+        onOpen: "アプリを開いたときに公式版の更新を確認",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "リリースチャンネル",
         description: "ベータに切り替えると早期に更新を取得してフィードバックを提供できます",

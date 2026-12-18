@@ -6,6 +6,8 @@ import {
   type NotificationPreferences,
 } from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
+import type { PulseMode } from "@/runtime/pulse-background";
+import { isPulseAndroid } from "@/constants/build-profile";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
 import type { SidebarNavPreference } from "@/sidebar-nav";
@@ -132,6 +134,9 @@ export interface AppSettings {
   openInSidePane: OpenInSidePanePreferences;
   pullRequestOpenLocation: PullRequestOpenLocation;
   notifications: NotificationPreferences;
+  pulseBackground?: PulseMode;
+  pulseCheckOnOpen?: boolean;
+  pulseTaskAlerts?: boolean;
 }
 
 export type AppSettingsUpdate =
@@ -190,7 +195,10 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
-  notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+  ...(isPulseAndroid ? { pulseBackground: "smart" as const, pulseCheckOnOpen: true } : {}),
+  notifications: isPulseAndroid
+    ? normalizeNotificationPreferences({ events: { agentFinished: true, terminalFinished: true } })
+    : DEFAULT_NOTIFICATION_PREFERENCES,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -325,8 +333,18 @@ const StoredAppSettingsSchema = z
     pullRequestOpenLocation: z.enum(["main", "side", "explorer"]).optional(),
     notifications: z
       .unknown()
-      .transform((value) => normalizeNotificationPreferences(value))
-      .catch(DEFAULT_NOTIFICATION_PREFERENCES),
+      .transform((value) =>
+        value === undefined
+          ? DEFAULT_CLIENT_SETTINGS.notifications
+          : normalizeNotificationPreferences(value),
+      )
+      .catch(DEFAULT_CLIENT_SETTINGS.notifications),
+    pulseCheckOnOpen: z.boolean().optional().catch(false),
+    pulseTaskAlerts: z.boolean().optional().catch(false),
+    pulseBackground: z
+      .enum(["smartShort", "smart", "smartLong", "save", "always", "stopped"])
+      .optional()
+      .catch("stopped"),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.

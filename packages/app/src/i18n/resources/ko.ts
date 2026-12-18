@@ -2824,6 +2824,33 @@ export const ko: TranslationResources = {
       empty: "플러그인이 파일 패널을 추가하면 여기에 표시됩니다",
     },
     notifications: {
+      background: {
+        label: "백그라운드 연결",
+        smart: "스마트 · {{minutes}}분",
+        tasks: "휴대폰 작업 알림",
+        tasksHint:
+          "작업 알림은 휴대폰이 호스트 이벤트를 받아야 합니다. 화면 잠금 중 연결 해제나 절전 제한으로 알림이 누락될 수 있습니다. Relay는 오프라인 푸시를 제공하지 않습니다.",
+        syncLabel: "휴대폰 작업 동기화",
+        syncStart: "지금 동기화",
+        syncStop: "동기화 중지",
+        syncTitle: "휴대폰 작업 진행 상황 동기화 중",
+        syncHint:
+          "이 휴대폰에서 시작한 작업을 활성 시간 기준 최대 2분 동안 동기화합니다. 깊은 절전 및 시스템 전원 제한은 네트워크를 일시 중지할 수 있으며, 깨어난 뒤 다시 시도합니다.",
+        syncEnded: "동기화가 끝났습니다. 컴퓨터 작업에는 영향이 없습니다.",
+        syncUnavailable: "실행 중인 작업, 연결, 알림 및 절전 설정을 확인하세요.",
+        retryOpen: "알림을 열 수 없습니다. 호스트 연결을 확인하고 다시 시도하세요.",
+        save: "절전",
+        always: "항상 연결",
+        stopped: "중지됨",
+        smartHint: "작업 중과 작업 종료 또는 입력 대기 후 최대 {{minutes}}분간 연결합니다.",
+        saveHint: "앱을 나가면 연결을 끊고 돌아오면 다시 연결합니다.",
+        alwaysHint: "유휴 상태에도 연결을 시도해 배터리 소모가 늘어납니다.",
+        stoppedHint: "다른 모드를 선택하면 재개됩니다. 컴퓨터에서 작업은 계속됩니다.",
+        limit:
+          "알림 권한이 필요합니다. 배터리가 부족하거나 절전 중이면 연결이 중지되며 알림이 늦을 수 있습니다.",
+        stop: "백그라운드 중지",
+        failed: "저장하지 못했습니다. 다시 시도하세요.",
+      },
       title: "알림",
       enabled: {
         label: "알림 사용",
@@ -3149,6 +3176,19 @@ export const ko: TranslationResources = {
       connectedHosts: "연결된 호스트",
       offline: "오프라인",
       versionDiffers: "이 기기와 버전이 다릅니다",
+      mobileUpdates: {
+        onOpen: "앱을 열 때 공식 업데이트 확인",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "릴리스 채널",
         description: "Beta로 전환하면 업데이트를 더 빨리 받고 개선에 참여할 수 있습니다",

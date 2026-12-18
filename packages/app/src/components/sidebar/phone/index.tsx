@@ -2,13 +2,16 @@ import Server from "lucide-react-native/icons/server";
 import X from "lucide-react-native/icons/x";
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   PASEO_LOCKUP_HEIGHT,
   PASEO_LOCKUP_STROKE_WIDTH,
+  PaseoLogo,
   PaseoLockup,
 } from "@/components/icons/paseo-logo";
+import { isPulseBuild } from "@/constants/build-profile";
+import { PRODUCT_NAME } from "@/constants/product-brand";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { SidebarHostPicker } from "@/components/sidebar/sidebar-host-picker";
 import {
@@ -175,7 +178,14 @@ export const PhoneListTopView = memo(function PhoneListTopView({
       <View style={styles.leadingLine}>
         <View style={styles.closeLine(rightInset)}>
           <View style={styles.logoSlot} aria-hidden testID="sidebar-phone-logo">
-            <PaseoLockup height={LOCKUP_HEIGHT} />
+            {isPulseBuild ? (
+              <View style={styles.pulseLockup}>
+                <PaseoLogo size={LOCKUP_HEIGHT} />
+                <Text style={styles.pulseProductName}>{PRODUCT_NAME}</Text>
+              </View>
+            ) : (
+              <PaseoLockup height={LOCKUP_HEIGHT} />
+            )}
           </View>
           <FloatingCapsule
             floating={false}
@@ -236,6 +246,18 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minWidth: 0,
     overflow: "hidden",
+  },
+  pulseLockup: {
+    height: LOCKUP_HEIGHT,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  pulseProductName: {
+    color: theme.colors.foreground,
+    fontSize: 14,
+    fontWeight: "600",
+    letterSpacing: -0.2,
   },
   topCapsule: {
     flexShrink: 0,

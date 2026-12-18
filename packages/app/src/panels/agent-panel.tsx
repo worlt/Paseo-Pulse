@@ -1624,6 +1624,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   toast: ReturnType<typeof useToastHost>["api"];
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
 }) {
+  const isPaneVisible = useRetainedPanelActive();
   const isCompactFormFactor = useIsCompactFormFactor();
   // The track bar's space is reserved whenever the bar is mounted, pills or not: pills come and go
   // every turn, and the transcript must not jump with them.
@@ -1636,14 +1637,14 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const streamItemsRaw = useAgentStreamTail(serverId, agentId);
   const pendingMessageSubmissions = useSessionStore(
     useShallow((state) =>
-      agentId
+      isPaneVisible && agentId
         ? getActiveMessageSubmissions(state.sessions[serverId]?.messageSubmissions.get(agentId))
         : EMPTY_MESSAGE_SUBMISSIONS,
     ),
   );
   const turnPresentation = useSessionStore(
     useShallow((state) =>
-      agentId
+      isPaneVisible && agentId
         ? selectAgentTimelineTurnPresentation(state.sessions[serverId], agentId)
         : { isActive: false, isCancelling: false, startedAt: null, turnId: null },
     ),

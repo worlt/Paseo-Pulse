@@ -1468,6 +1468,41 @@ function freshnessWorld(): TimelineWorld {
   return new TimelineWorld(undefined, true);
 }
 
+test("foreground keeps the offline cache and resumes once from its cursor after a dropped check", async () => {
+  const world = freshnessWorld();
+  const agentId = "agent-a";
+  try {
+    world.show("pane", [agentId]);
+    expect(await world.nextCacheRequest()).toBe(agentId);
+    world.cursors.set(agentId, { epoch: "cached", endSeq: 9 });
+    world.expectNoPendingMembership();
+    world.expectNoPendingFetch();
+
+    world.sync.setConnected(true);
+    const stale = await world.nextMembership();
+    world.sync.setActive(false);
+    world.sync.setConnected(false);
+    world.sync.setActive(true);
+    world.sync.setActive(true);
+    expect(world.sync.getAgentTimelineStatus(agentId)).toBe("reattaching");
+    world.sync.setConnected(true);
+    const resumed = await world.nextMembership();
+    expect(resumed.cursors).toEqual({ [agentId]: { epoch: "cached", seq: 9 } });
+    stale.succeed({ [agentId]: "current" });
+    resumed.succeed({ [agentId]: "behind" });
+    const page = await world.nextFetch(agentId);
+    expect(page.request).toMatchObject({ direction: "after", cursor: { epoch: "cached", seq: 9 } });
+    page.respond({ hasNewer: false, seq: 10 });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus(agentId)).toBe("ready"));
+    expect(world.appliedCurrent).toEqual([]);
+    expect(world.cacheRequests).toEqual([agentId]);
+    world.expectNoPendingMembership();
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+  }
+});
+
 test("a chat the daemon reports current finishes catching up without a fetch", async () => {
   const world = freshnessWorld();
   world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });

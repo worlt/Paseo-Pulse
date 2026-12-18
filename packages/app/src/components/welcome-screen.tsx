@@ -11,7 +11,11 @@ import ExternalLink from "lucide-react-native/icons/external-link";
 import Settings from "lucide-react-native/icons/settings";
 import Terminal from "lucide-react-native/icons/terminal";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  isHostRuntimeConnected,
+  useHosts,
+} from "@/runtime/host-runtime";
 import { Button } from "@/components/ui/button";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
@@ -19,6 +23,7 @@ import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { isFdroidBuild } from "@/constants/build-profile";
+import { localizeProductName } from "@/constants/product-brand";
 import { isWeb, isNative } from "@/constants/platform";
 import { isElectronRuntime } from "@/desktop/host";
 
@@ -153,7 +158,7 @@ function useAnyHostOnline(serverIds: string[]): string | null {
         }
       }
       return firstOnlineServerId;
-    },
+    }
   );
 }
 
@@ -174,9 +179,11 @@ export function WelcomeScreen() {
 
   const finishOnboarding = useCallback(
     (serverId?: string) => {
-      router.replace(buildNewWorkspaceRoute(serverId ? { serverId } : undefined));
+      router.replace(
+        buildNewWorkspaceRoute(serverId ? { serverId } : undefined)
+      );
     },
-    [router],
+    [router]
   );
 
   const handleOpenPaseoSite = useCallback(() => {
@@ -187,10 +194,22 @@ export function WelcomeScreen() {
     router.push("/settings");
   }, [router]);
 
-  const handleOpenDirect = useAddHost({ method: "direct", onAdded: finishOnboarding });
-  const handleOpenRemoteSsh = useAddHost({ method: "ssh", onAdded: finishOnboarding });
-  const handleOpenPasteLink = useAddHost({ method: "link", onAdded: finishOnboarding });
-  const handleScanQr = useAddHost({ method: "scan", onAdded: finishOnboarding });
+  const handleOpenDirect = useAddHost({
+    method: "direct",
+    onAdded: finishOnboarding,
+  });
+  const handleOpenRemoteSsh = useAddHost({
+    method: "ssh",
+    onAdded: finishOnboarding,
+  });
+  const handleOpenPasteLink = useAddHost({
+    method: "link",
+    onAdded: finishOnboarding,
+  });
+  const handleScanQr = useAddHost({
+    method: "scan",
+    onAdded: finishOnboarding,
+  });
 
   const actions: WelcomeAction[] =
     isWeb || isFdroidBuild
@@ -251,8 +270,11 @@ export function WelcomeScreen() {
   }
 
   const scrollContentContainerStyle = useMemo(
-    () => [styles.container, { paddingBottom: theme.spacing[6] + insets.bottom }],
-    [theme.spacing, insets.bottom],
+    () => [
+      styles.container,
+      { paddingBottom: theme.spacing[6] + insets.bottom },
+    ],
+    [theme.spacing, insets.bottom]
   );
 
   return (
@@ -264,10 +286,14 @@ export function WelcomeScreen() {
         testID="welcome-screen"
       >
         <View style={styles.content}>
-          <PaseoLogo size={96} />
+          <PaseoLogo size={72} />
           <View style={styles.copyBlock}>
-            <Text style={styles.title}>{t("onboarding.title")}</Text>
-            <Text style={styles.subtitle}>{t("onboarding.subtitle")}</Text>
+            <Text style={styles.title}>
+              {localizeProductName(t("onboarding.title"))}
+            </Text>
+            <Text style={styles.subtitle}>
+              {localizeProductName(t("onboarding.subtitle"))}
+            </Text>
             {isNative ? (
               <Pressable style={styles.setupLink} onPress={handleOpenPaseoSite}>
                 <Text style={styles.setupLinkText}>paseo.sh</Text>
@@ -306,18 +332,29 @@ function WelcomeActionButton({ action }: WelcomeActionButtonProps) {
   const { theme } = useUnistyles();
   const Icon = action.icon;
   const buttonStyle = useMemo(
-    () => [styles.actionButton, action.primary ? styles.actionButtonPrimary : null],
-    [action.primary],
+    () => [
+      styles.actionButton,
+      action.primary ? styles.actionButtonPrimary : null,
+    ],
+    [action.primary]
   );
   const textStyle = useMemo(
     () => [styles.actionText, action.primary ? styles.actionTextPrimary : null],
-    [action.primary],
+    [action.primary]
   );
   return (
-    <Pressable style={buttonStyle} onPress={action.onPress} testID={action.testID}>
+    <Pressable
+      style={buttonStyle}
+      onPress={action.onPress}
+      testID={action.testID}
+    >
       <Icon
         size={18}
-        color={action.primary ? theme.colors.accentForeground : theme.colors.foreground}
+        color={
+          action.primary
+            ? theme.colors.accentForeground
+            : theme.colors.foreground
+        }
       />
       <Text style={textStyle}>{action.label}</Text>
     </Pressable>

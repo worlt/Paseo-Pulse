@@ -43,13 +43,25 @@ export function useFileDownload({
       if (!workspaceScopeId) {
         return;
       }
+      const runtime = getHostRuntimeStore();
+      const initial = runtime.getSnapshot(serverId);
       void startDownload({
         serverId,
         scopeId: workspaceScopeId,
         fileName,
         path,
         daemonProfile,
-        activeConnectionId: getHostRuntimeStore().getSnapshot(serverId)?.activeConnectionId ?? null,
+        activeConnectionId: initial?.activeConnectionId ?? null,
+        isCurrentConnection: () => {
+          const current = runtime.getSnapshot(serverId);
+          return (
+            !!initial?.client &&
+            current?.connectionStatus === "online" &&
+            current.client === initial.client &&
+            current.connectionEpoch === initial.connectionEpoch &&
+            current.activeConnectionId === initial.activeConnectionId
+          );
+        },
         requestFileDownloadToken: (targetPath) => requestFileDownloadToken(targetPath, cwd),
         readFile: (targetPath, maxBytes) => requestFileBytes(targetPath, maxBytes, cwd),
       });

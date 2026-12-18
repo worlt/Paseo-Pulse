@@ -3,6 +3,8 @@ import { initReactI18next } from "react-i18next";
 import { observeI18nInit } from "./init";
 import type { SupportedLocale } from "./locales";
 import { en } from "./resources/en";
+import { isPulseBuild } from "@/constants/build-profile";
+import { productBrandPostProcessor } from "@/constants/product-brand";
 
 // English is the bundled fallback. Every other locale sits behind a literal dynamic
 // import so web downloads only the selected locale chunk, while native keeps all of them
@@ -36,6 +38,7 @@ const i18n = createInstance();
 observeI18nInit(
   i18n
     .use(bundledTranslations)
+    .use(productBrandPostProcessor)
     .use(initReactI18next)
     .init({
       compatibilityJSON: "v4",
@@ -48,6 +51,7 @@ observeI18nInit(
       interpolation: {
         escapeValue: false,
       },
+      ...(isPulseBuild ? { postProcess: [productBrandPostProcessor.name] } : {}),
       react: {
         useSuspense: false,
       },

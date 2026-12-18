@@ -2807,6 +2807,35 @@ export const ru: TranslationResources = {
       empty: "Панели файлов появятся здесь, когда плагин добавит их",
     },
     notifications: {
+      background: {
+        label: "Фоновая связь",
+        smart: "Умная · {{minutes}} мин",
+        tasks: "Уведомления о задачах телефона",
+        tasksHint:
+          "Для уведомлений телефон должен получать события от хоста. Отключение в фоне или ограничения энергосбережения могут привести к пропуску. Relay не отправляет офлайн-уведомления.",
+        syncLabel: "Синхронизация задач телефона",
+        syncStart: "Запустить",
+        syncStop: "Остановить",
+        syncTitle: "Синхронизация задач телефона",
+        syncHint:
+          "Синхронизация задач, запущенных с этого телефона, до 2 минут активного времени. Глубокий сон и ограничения питания могут приостановить сеть. После пробуждения выполняется повторная попытка.",
+        syncEnded: "Синхронизация завершена. Задачи на компьютере не затронуты.",
+        syncUnavailable: "Проверьте активные задачи, подключение, уведомления и энергосбережение.",
+        retryOpen:
+          "Не удалось открыть уведомление. Проверьте соединение с хостом и повторите попытку.",
+        save: "Экономия",
+        always: "Постоянная",
+        stopped: "Остановлена",
+        smartHint:
+          "Связь во время работы и до {{minutes}} мин после завершения или при ожидании ответа.",
+        saveHint: "Отключение при выходе и подключение при возврате.",
+        alwaysHint: "Связь даже во время простоя. Расход заряда выше.",
+        stoppedHint: "Выберите другой режим для возобновления. Работа на компьютере продолжается.",
+        limit:
+          "Нужны уведомления. При низком заряде или экономии энергии связь приостановлена. Возможны задержки.",
+        stop: "Остановить связь",
+        failed: "Не удалось сохранить. Повторите попытку.",
+      },
       title: "Уведомления",
       enabled: {
         label: "Включить уведомления",
@@ -3129,6 +3158,19 @@ export const ru: TranslationResources = {
       connectedHosts: "Подключенные хосты",
       offline: "Оффлайн",
       versionDiffers: "Версия отличается от версии на этом устройстве",
+      mobileUpdates: {
+        onOpen: "Проверять официальные обновления при открытии",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "Канал выпуска",
         description:

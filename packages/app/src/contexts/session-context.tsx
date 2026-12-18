@@ -1,4 +1,4 @@
-import { useRef, ReactNode, useCallback, useEffect } from "react";
+import { useRef, ReactNode, useCallback, useEffect, useState } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
 import { isNative } from "@/constants/platform";
@@ -8,6 +8,17 @@ import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
+import { isPulseAndroid, isPulseBuild } from "@/constants/build-profile";
+import {
+  deliverPulse,
+  deliverPulsePluginNotification,
+  schedulePulseAgentCompletionDismissal,
+  isPulseAgentAttention,
+  pulsePermission,
+} from "@/push-notifications/pulse";
+import { watchPulseTasks } from "@/push-notifications/pulse-watch";
+import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
+import { useAppSettings } from "@/hooks/use-settings";
 import {
   createSetAgentInitializing,
   refreshAgentInitializationTimeout,
@@ -28,7 +39,12 @@ import {
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { useHostFeature } from "@/runtime/host-features";
-import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostRuntimeIsConnected,
+  useHosts,
+  useHostRuntimeSnapshot,
+} from "@/runtime/host-runtime";
 import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts/voice-context";
 import type { AudioPlaybackSource } from "@/audio";
 import {
@@ -120,6 +136,12 @@ interface SessionProviderClientProps extends SessionProviderSharedProps {
 export type SessionProviderProps = SessionProviderClientProps;
 
 function SessionProviderWithClient({ children, serverId, client }: SessionProviderClientProps) {
+  if (isPulseAndroid)
+    return (
+      <PulseSession serverId={serverId} client={client}>
+        {children}
+      </PulseSession>
+    );
   return (
     <SessionProviderInternal serverId={serverId} client={client}>
       {children}
@@ -132,7 +154,53 @@ export function SessionProvider(props: SessionProviderProps) {
   return <SessionProviderWithClient {...props} />;
 }
 
-function SessionProviderInternal({ children, serverId, client }: SessionProviderClientProps) {
+function PulseSession({ children, serverId, client }: SessionProviderClientProps) {
+  const { settings, isLoading, error } = useAppSettings();
+  const enabled = !isLoading && !error && settings.notifications.enabled;
+  const visible = useAppVisible();
+  const connected = useHostRuntimeIsConnected(serverId);
+  const epoch = useHostRuntimeSnapshot(serverId)?.connectionEpoch;
+  const profile = useHosts().find((item) => item.serverId === serverId);
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    if (!enabled || !visible || !connected) return;
+    let active = true;
+    void pulsePermission(true).then((value) => {
+      if (active) setAllowed(value);
+      return undefined;
+    });
+    return () => {
+      active = false;
+    };
+  }, [enabled, visible, connected]);
+  return (
+    <SessionProviderInternal
+      serverId={serverId}
+      client={client}
+      notifications={enabled && allowed}
+      profile={profile}
+      epoch={epoch}
+      independent={settings.pulseTaskAlerts !== false}
+    >
+      {children}
+    </SessionProviderInternal>
+  );
+}
+
+function SessionProviderInternal({
+  children,
+  serverId,
+  client,
+  notifications = true,
+  profile: host,
+  epoch: notificationEpoch,
+  independent = false,
+}: SessionProviderClientProps & {
+  notifications?: boolean;
+  profile?: ReturnType<typeof useHosts>[number];
+  epoch?: number;
+  independent?: boolean;
+}) {
   const { t } = useTranslation();
   const voiceRuntime = useVoiceRuntimeOptional();
   const voiceAudioEngine = useVoiceAudioEngineOptional();
@@ -185,6 +253,16 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     viewedTimelineSyncRef.current?.setActive(isAppVisible);
   }, [isAppVisible]);
 
+  useEffect(() => {
+    if (!isPulseAndroid || !focusedAgentId) return;
+    if (!isAppVisible) return;
+    return schedulePulseAgentCompletionDismissal(
+      serverId,
+      focusedAgentId,
+      () => useSessionStore.getState().sessions[serverId]?.focusedAgentId === focusedAgentId,
+    );
+  }, [focusedAgentId, serverId, isAppVisible]);
+
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
     client,
@@ -207,6 +285,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         serverId,
         params,
         appState: appStateRef.current,
+        suppressAgentAttention: !isNative || isPulseBuild,
         session: useSessionStore.getState().sessions[serverId],
         attentionNotified: attentionNotifiedRef.current,
         preferences: getCurrentNotificationPreferences(queryClient),
@@ -398,7 +477,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         "checkout_status_update",
         "status.server_info",
       ],
-      { notifications: true },
+      { notifications },
     );
     const onFeed = (
       type: SessionOutboundMessage["type"],
@@ -411,12 +490,68 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         },
       });
 
+    let disposed = false;
+    const runtime = getHostRuntimeStore();
+    const live = () => {
+      const current = runtime.getSnapshot(serverId);
+      return Boolean(
+        !disposed &&
+        host &&
+        notifications &&
+        runtime.getHosts().includes(host) &&
+        current?.client === client &&
+        current.connectionEpoch === notificationEpoch &&
+        client.isConnected &&
+        client.getLastServerInfoMessage()?.serverId === serverId,
+      );
+    };
+    async function notifyPulse(message: Parameters<typeof deliverPulse>[0], verifiedTurn?: string) {
+      if (message.type === "agent_attention_required" || !host || !live()) return;
+      await deliverPulse(message, {
+        serverId,
+        host,
+        verifiedTurn,
+        eligible(target) {
+          const session = useSessionStore.getState().sessions[serverId];
+          if (!live() || !session) return;
+          const focused =
+            target.kind === "terminal"
+              ? session.focusedTerminalId === target.terminalId
+              : target.kind === "agent"
+                ? session.focusedAgentId === target.agentId
+                : target.open?.type === "agent" && session.focusedAgentId === target.open.agentId;
+          if (appStateRef.current === "active" && focused) return;
+          return queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY)?.notifications;
+        },
+        async pending(id) {
+          const agent = (await client.fetchAgent({ agentId: id, timeout: 5000 }))?.agent;
+          return agent?.id === id &&
+            !agent.archivedAt &&
+            !agent.internal &&
+            !agent.background &&
+            (!verifiedTurn || agent.activeTurn?.turnId === verifiedTurn)
+            ? agent.pendingPermissions
+            : null;
+        },
+      });
+    }
+    const taskWatch =
+      host && independent && notifications && live()
+        ? watchPulseTasks(host, client, live, notifyPulse, () => {
+            const options = { verify: true, networkRestored: true, syncCheck: true };
+            if (live() && AppState.currentState === "background") client.ensureConnected(options);
+          })
+        : undefined;
     const unsubAgentAttention = onFeed("agent_attention_required", (message) => {
       if (message.type !== "agent_attention_required") return;
-      const notification = message.payload;
-      if (notification.shouldNotify) {
-        notifyAgentAttention(notification);
-      }
+      if (isPulseAndroid) {
+        if (isPulseAgentAttention(message)) {
+          taskWatch?.refresh(message.payload.agentId);
+          return;
+        }
+        if (message.payload.shouldNotify) void notifyPulse(message).catch(() => undefined);
+        else taskWatch?.refresh(message.payload.agentId);
+      } else if (message.payload.shouldNotify) notifyAgentAttention(message.payload);
     });
 
     const unsubProviderSubagentUpdate = feeds.subscribe({
@@ -446,6 +581,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const unsubPermissionRequest = onFeed("agent_permission_request", (message) => {
       if (message.type !== "agent_permission_request") return;
       const { agentId, request } = message.payload;
+      taskWatch?.refresh(agentId);
 
       setPendingPermissions(serverId, (prev) => {
         const next = new Map(prev);
@@ -458,6 +594,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const unsubPermissionResolved = onFeed("agent_permission_resolved", (message) => {
       if (message.type !== "agent_permission_resolved") return;
       const { requestId, agentId } = message.payload;
+      taskWatch?.refresh(agentId);
 
       setPendingPermissions(serverId, (prev) => {
         const next = new Map(prev);
@@ -568,6 +705,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       if (message.type !== "terminal_attention_required") {
         return;
       }
+      if (isPulseAndroid) {
+        void notifyPulse(message).catch(() => undefined);
+        return;
+      }
       deliverTerminalAttentionOsNotification({
         serverId,
         payload: message.payload,
@@ -582,6 +723,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         .catch((error) => console.warn("[Session] Failed to release feeds", error));
       unsubProviderSubagentUpdate();
       unsubAgentAttention();
+      disposed = true;
+      taskWatch?.stop();
       unsubCheckoutStatusUpdate();
       unsubStatus();
       unsubPermissionRequest();
@@ -604,6 +747,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     setAgents,
     setPendingPermissions,
     notifyAgentAttention,
+    notifications,
+    host,
+    notificationEpoch,
+    independent,
     updateSessionServerInfo,
     toast,
     voiceRuntime,
@@ -611,11 +758,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   ]);
 
   useEffect(() => {
-    // Native apps receive plugin alerts via remote push only (`sendOsNotification` is a no-op
-    // on native). Subscribing on native would mark the phone as the active in-app recipient and
-    // suppress its own Expo push without rendering anything in-app.
     // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
-    if (isNative || !supportsPluginNotifications) {
+    if ((isNative && !isPulseAndroid) || !supportsPluginNotifications) {
       return;
     }
     const pluginNotificationsFeed = client.observeEvents(["plugin.notification"], {
@@ -625,6 +769,15 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       snapshot: () => {},
       update: (message) => {
         if (message.type !== "plugin.notification") {
+          return;
+        }
+        if (isPulseAndroid) {
+          if (!host) return;
+          void deliverPulsePluginNotification(message, {
+            serverId,
+            host,
+            eligible: () => getCurrentNotificationPreferences(queryClient),
+          });
           return;
         }
         deliverPluginOsNotification({
@@ -643,7 +796,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           console.warn("[Session] Failed to release plugin notifications feed", error),
         );
     };
-  }, [client, queryClient, serverId, supportsPluginNotifications]);
+  }, [client, host, queryClient, serverId, supportsPluginNotifications]);
 
   const _cancelAgentRun = useCallback(
     (agentId: string) => {

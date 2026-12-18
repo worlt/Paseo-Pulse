@@ -5,7 +5,7 @@ import {
 } from "@getpaseo/protocol/notification-preferences";
 import type { ServerInfoStatusPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import type { ConnectionState } from "@getpaseo/client/internal/daemon-client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeDesktopBridge, createInMemoryKeyValueStorage } from "@/hooks/use-settings/fakes";
 import {
   APP_SETTINGS_QUERY_KEY,
@@ -130,6 +130,32 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe("startSubscription push notification preferences sync", () => {
+  it("never resolves or registers a remote token on Pulse Android", async () => {
+    vi.doMock("@/constants/build-profile", () => ({ isPulseAndroid: true }));
+    try {
+      const { startPushNotifications, revokePushNotifications } = await import("../index.native");
+      const fake = createFakePushClient();
+      const resolveToken = vi.fn(async () => "unused");
+      const unregister = vi.spyOn(fake.client, "unregisterPushToken");
+      const input = {
+        client: fake.client,
+        serverId: "srv-test",
+        resolveToken,
+        ...makeSettingsEnv(),
+      };
+      const stop = startPushNotifications(input);
+      fake.setConnected(false);
+      fake.setConnected(true);
+      await flushMicrotasks();
+      stop();
+      await revokePushNotifications(input);
+      expect(resolveToken).not.toHaveBeenCalled();
+      expect(fake.registrations).toEqual([]);
+      expect(unregister).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock("@/constants/build-profile");
+    }
+  });
   it("sends current notification preferences on connect when pushNotificationPreferences is supported", async () => {
     const fake = createFakePushClient({
       isConnected: true,

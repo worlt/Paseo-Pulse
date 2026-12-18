@@ -11,6 +11,7 @@ import type { DaemonClientConfig } from "@getpaseo/client/internal/daemon-client
 import type { HostConnection } from "@/types/host-connection";
 import { createAppFrameCodecs } from "@/runtime/frame-codecs";
 import { createAppWebSocketFactory } from "@/runtime/websocket-factory";
+import { guardDaemonSocket, type LanApproval } from "@/runtime/pulse-network";
 import { createHostLogger } from "@/runtime/host-logger";
 import { getOrCreateClientId } from "./client-id";
 import { resolveAppVersion } from "./app-version";
@@ -168,6 +169,8 @@ export async function buildClientConfig(
   connection: HostConnection,
   serverId?: string,
   options: {
+    lanApproval?: LanApproval;
+    expectedServerId?: string | null;
     capabilities?: DaemonClientConfig["capabilities"];
     trace?: DaemonClientConfig["trace"];
     createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
@@ -185,16 +188,23 @@ export async function buildClientConfig(
 ): Promise<DaemonClientConfig> {
   if (connection.type === "routed")
     throw new Error("Routed host connections are resolved by HostRuntime");
+  const webSocketFactory = guardDaemonSocket(
+    createAppWebSocketFactory(),
+    connection,
+    options.expectedServerId,
+    options.lanApproval,
+  );
   const clientId = await deps.getClientId();
   const appIdentity = (deps.resolveClientIdentity ?? resolveAppClientIdentity)();
   const desktopTransportFactory = deps.createDesktopTransportFactory();
   const base = {
     clientId,
+    expectedServerId: options.expectedServerId,
     clientType: appIdentity.clientType,
     clientInfo: appIdentity.clientInfo,
     appVersion: deps.resolveAppVersion() ?? undefined,
     suppressSendErrors: true,
-    webSocketFactory: createAppWebSocketFactory(),
+    webSocketFactory,
     frameCodecs: createAppFrameCodecs(),
     reconnect: { enabled: false },
     ...resolveConnectionCredentials(connection, options),
@@ -338,6 +348,8 @@ export function connectAndProbe(
 }
 
 interface ProbeOptions {
+  lanApproval?: LanApproval;
+  expectedServerId?: string | null;
   serverId?: string;
   timeoutMs?: number;
   password?: string;

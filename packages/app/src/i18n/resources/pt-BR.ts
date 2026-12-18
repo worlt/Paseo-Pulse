@@ -2799,6 +2799,36 @@ export const ptBR: TranslationResources = {
       empty: "Os painéis de arquivo aparecem aqui quando um plugin adiciona um",
     },
     notifications: {
+      background: {
+        label: "Conexão em segundo plano",
+        smart: "Inteligente · {{minutes}} min",
+        tasks: "Alertas de tarefas do celular",
+        tasksHint:
+          "Os alertas exigem que o celular receba eventos do host. Desconexões em segundo plano ou restrições de energia podem impedi-los. O Relay não envia notificações offline.",
+        syncLabel: "Sincronização de tarefas do celular",
+        syncStart: "Sincronizar",
+        syncStop: "Parar sincronização",
+        syncTitle: "Sincronizando tarefas do celular",
+        syncHint:
+          "Sincroniza tarefas iniciadas neste celular por até 2 minutos de atividade. O modo de suspensão profunda e os limites de energia podem pausar a rede. A sincronização tenta novamente ao despertar.",
+        syncEnded: "Sincronização encerrada sem afetar tarefas no computador.",
+        syncUnavailable:
+          "Falha ao iniciar. Confira tarefas ativas, conexão, notificações e economia de bateria.",
+        retryOpen:
+          "Não foi possível abrir a notificação. Verifique a conexão com o host e tente novamente.",
+        save: "Economia",
+        always: "Sempre",
+        stopped: "Parada",
+        smartHint:
+          "Mantém a conexão durante a tarefa e por até {{minutes}} min após terminar ou aguardar resposta.",
+        saveHint: "Desconecta ao sair e reconecta ao voltar.",
+        alwaysHint: "Tenta manter a conexão mesmo sem tarefas. Consome mais bateria.",
+        stoppedHint: "Escolha outro modo para retomar. As tarefas continuam no computador.",
+        limit:
+          "Requer notificações. Pausa com pouca bateria ou em economia. Os avisos podem atrasar.",
+        stop: "Parar conexão",
+        failed: "Falha ao salvar. Tente novamente.",
+      },
       title: "Notificações",
       enabled: {
         label: "Ativar notificações",
@@ -3118,6 +3148,19 @@ export const ptBR: TranslationResources = {
       connectedHosts: "Hosts conectados",
       offline: "Offline",
       versionDiffers: "A versão é diferente da deste dispositivo",
+      mobileUpdates: {
+        onOpen: "Verificar atualizações oficiais ao abrir",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "Canal de lançamento",
         description: "Troque para Beta para receber atualizações antes e ajudar a moldá-las",

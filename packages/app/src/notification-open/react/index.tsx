@@ -1,4 +1,7 @@
 import { useEffect } from "react";
+import { Alert } from "react-native";
+import { i18n } from "@/i18n/i18next";
+import { pendingPulseTap, takePulseTarget } from "@/push-notifications/pulse-targets";
 import { router, usePathname, useRootNavigationState, type Href } from "expo-router";
 import { openPluginNotification } from "@/plugins/notification-open";
 import { pluginRegistry } from "@/plugins/registry";
@@ -12,6 +15,8 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { clearSettingsSidebarVisit } from "@/navigation/settings-presentation/session";
 import { createNotificationOpenRouter } from "../model";
 import { createNotificationOpenSource } from "../source";
+import { isPulseAndroid } from "@/constants/build-profile";
+import { resolvePulseTap } from "../pulse";
 
 let ready = false;
 const waiters = new Set<() => void>();
@@ -30,7 +35,29 @@ function navigateFromNotification(route: string): void {
 
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
-  openAgent: (target) => navigateToAgent({ ...target, pin: true }),
+  resolveLocalTap: isPulseAndroid ? (id) => resolvePulseTap(id, getHostRuntimeStore()) : undefined,
+  finishLocalTap: isPulseAndroid ? takePulseTarget : undefined,
+  pendingLocalTap: isPulseAndroid ? pendingPulseTap : undefined,
+  retryLocalTap(id, retry, cancel) {
+    void takePulseTarget(id, false)
+      .then((entry) => {
+        if (entry)
+          Alert.alert("Paseo Pulse", i18n.t("settings.notifications.background.retryOpen"), [
+            { text: i18n.t("common.actions.cancel"), style: "cancel", onPress: cancel },
+            { text: i18n.t("common.actions.retry"), onPress: retry },
+          ]);
+        return undefined;
+      })
+      .catch(() => undefined);
+  },
+  openAgent: ({ serverId, agentId, workspaceId }) => {
+    if (workspaceId) {
+      // A live lookup outranks the previous workspace still in the directory cache.
+      navigateToWorkspace({ serverId, workspaceId, target: { kind: "agent", agentId }, pin: true });
+    } else {
+      navigateToAgent({ serverId, agentId, pin: true });
+    }
+  },
   openTerminal: ({ serverId, workspaceId, terminalId }) =>
     navigateToWorkspace({
       serverId,

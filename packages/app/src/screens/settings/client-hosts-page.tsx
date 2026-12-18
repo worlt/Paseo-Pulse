@@ -28,7 +28,15 @@ import { resolveHostIcon } from "@/hosts/appearance";
 import { describeActiveConnection, describeHostConnection } from "@/hosts/connection-display";
 import { HostIconGlyph } from "@/hosts/host-icon-glyph";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
-import { useHostMutations, useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostMutations,
+  useHostRuntimeSnapshot,
+  useHosts,
+} from "@/runtime/host-runtime";
+import { isPulseAndroid } from "@/constants/build-profile";
+import { reconfirmLan } from "@/runtime/pulse-network";
+import { askPulseLan } from "@/runtime/pulse-lan-prompt";
 import { HostAppearanceSection } from "@/screens/settings/host-appearance-section";
 import { HostConnectionError } from "@/screens/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
@@ -295,6 +303,33 @@ function ClientHostRoutesSection({
   const { t } = useTranslation();
   const hosts = useHosts();
   const { removeConnection } = useHostMutations();
+  const chinese = useTranslation().i18n.language.startsWith("zh");
+  const confirmRoute = useCallback(
+    (connection: HostConnection) => {
+      const runtime = getHostRuntimeStore();
+      void reconfirmLan(
+        host,
+        connection,
+        () => runtime.getHosts(),
+        (endpoint) => askPulseLan(endpoint, chinese),
+      )
+        .then(async (approved) => {
+          if (approved) return runtime.retryConfirmedRoute(host.serverId, connection.id);
+          return undefined;
+        })
+        .catch(() =>
+          Alert.alert(
+            "Paseo Pulse",
+            chinese ? "请检查当前局域网和主机地址。" : "Check the current LAN and host address.",
+          ),
+        );
+    },
+    [host, chinese],
+  );
+  const approvals = useMemo(
+    () => new Map(host.connections.map((conn) => [conn.id, () => confirmRoute(conn)])),
+    [host, confirmRoute],
+  );
   const snapshot = useHostRuntimeSnapshot(host.serverId);
   const probeByConnectionId = snapshot?.probeByConnectionId ?? new Map();
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
@@ -367,6 +402,18 @@ function ClientHostRoutesSection({
       trailing={addRouteButton}
     >
       <SettingsCard testID="host-page-connections-card">
+        {isPulseAndroid &&
+          host.connections.map((conn) =>
+            conn.type === "directTcp" &&
+            !conn.useTls &&
+            !(snapshot?.connectionStatus === "online" && activeConnectionId === conn.id) ? (
+              <SettingsRow key={"pulse-" + conn.id} label={conn.endpoint}>
+                <Button variant="outline" onPress={approvals.get(conn.id)}>
+                  {chinese ? "确认局域网连接" : "Confirm LAN connection"}
+                </Button>
+              </SettingsRow>
+            ) : null,
+          )}
         {host.connections.map((conn) => {
           const probe = probeByConnectionId.get(conn.id);
           return (

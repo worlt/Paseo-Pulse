@@ -35,6 +35,8 @@ Clear `lastNotificationResponse` after dispatch. Reading a launch response does
 not acknowledge it. Without clearing it, a later Activity launch can reopen the
 old agent.
 
+On Pulse Android, focusing an agent from the app also dismisses its outstanding completion notification. The local notification registry supplies the exact Android identifiers and matches plugin completion events to their agent IDs. Other agents' notifications and non-completion plugin alerts remain untouched.
+
 With expo-notifications 57, Android also replays its pending response list to
 new native listeners. Clearing the last response does not drain that list.
 Deduplication covers listener registration within one JS context. A development

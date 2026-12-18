@@ -1,7 +1,18 @@
+import {
+  hasWork,
+  smartMinutes,
+  PulseBackground,
+  type PulseMode,
+  type ConnectionActivity,
+  type Schedule,
+} from "./pulse-background";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { watchdog } from "@/watchdog";
 import { createHostLogger } from "./host-logger";
+import { classifyConnectionFailure } from "./connection-failure";
+import { pulseCredentialStore, type HostCredentialStore } from "./pulse-credentials";
+import { isPulseAndroid } from "@/constants/build-profile";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
 import type { OwnedSubscription } from "@getpaseo/client";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
@@ -59,6 +70,17 @@ import { HostConfirmations, type HostConfirmationRequest } from "./host-confirma
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { isWeb } from "@/constants/platform";
 import { connectToDaemon, getConnectionHelloRejection } from "@/utils/test-daemon-connection";
+import {
+  bindLan,
+  checkPulseConnection,
+  discardLan,
+  guardDaemonSocket,
+  pulseDenial,
+  PulseNetworkError,
+  reconcileLan,
+  revokeHostLan,
+  type LanApproval,
+} from "./pulse-network";
 import { isPasswordRefusal } from "@/hosts/host-refusal";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { z } from "zod";
@@ -237,6 +259,7 @@ export interface HostRuntimeControllerDeps {
     runtimeGeneration: number;
   }) => DaemonClient;
   connectToDaemon: (input: {
+    lanApproval?: LanApproval;
     host: HostProfile;
     connection: HostConnection;
     timeoutMs?: number;
@@ -614,6 +637,7 @@ export async function buildRoutedProbeClientConfig(params: {
   const appIdentity = (params.resolveClientIdentity ?? resolveAppClientIdentity)();
   return {
     url: "ws://routed-host/ws",
+    expectedServerId: params.serverId,
     clientId,
     clientType: appIdentity.clientType,
     clientInfo: appIdentity.clientInfo,
@@ -644,10 +668,13 @@ function createDefaultDeps(
   return {
     createClient: ({ host, connection, clientId, runtimeGeneration }) => {
       const desktopTransportFactory = createDesktopDaemonTransportFactory();
-      const webSocketConfig = { webSocketFactory: createAppWebSocketFactory() };
+      const webSocketConfig = {
+        webSocketFactory: guardDaemonSocket(createAppWebSocketFactory(), connection, host.serverId),
+      };
       const appIdentity = resolveAppClientIdentity();
       const base = {
         suppressSendErrors: true,
+        expectedServerId: expectedHostIdentity(host.serverId),
         clientId,
         clientType: appIdentity.clientType,
         clientInfo: appIdentity.clientInfo,
@@ -723,7 +750,7 @@ function createDefaultDeps(
         },
       });
     },
-    connectToDaemon: async ({ host, connection, timeoutMs }) => {
+    connectToDaemon: async ({ host, connection, timeoutMs, lanApproval }) => {
       if (connection.type === "routed") {
         const origin = resolveOrigin(connection.originServerId);
         if (!origin?.isConnected)
@@ -745,6 +772,8 @@ function createDefaultDeps(
         }
       }
       return connectToDaemon(connection, {
+        lanApproval,
+        expectedServerId: expectedHostIdentity(host.serverId),
         ...(host.serverId ? { serverId: host.serverId } : {}),
         ...(host.password ? { password: host.password } : {}),
         localCredential: () =>
@@ -797,6 +826,11 @@ export class HostRuntimeController {
   private unsubscribeClientHandlers: (() => void) | null = null;
   private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
   private started = false;
+  private autoProbe = false;
+  private activity: ConnectionActivity = "foreground";
+  readonly background = new PulseBackground((activity, schedule) =>
+    this.changeActivity(activity, schedule),
+  );
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
   private switchCandidateConnectionId: string | null = null;
@@ -860,6 +894,7 @@ export class HostRuntimeController {
       return;
     }
     this.started = true;
+    this.autoProbe = options?.autoProbe !== false;
     this.trackConnectionFirstSeen();
     if (options?.initialConnection) {
       await this.switchToConnection({
@@ -875,14 +910,43 @@ export class HostRuntimeController {
     if (!this.started) {
       return;
     }
-    if (options?.autoProbe !== false) {
+    this.startProbeTimer();
+  }
+
+  private startProbeTimer() {
+    if (this.autoProbe && this.activity === "foreground" && !this.probeIntervalHandle) {
       this.probeIntervalHandle = setInterval(() => {
         void this.runProbeCycleNow();
       }, PROBE_TICK_MS);
     }
   }
 
+  private changeActivity(activity: ConnectionActivity, schedule?: Schedule) {
+    if (this.activity === activity) {
+      // The shared background scheduler can move its earliest deadline while the
+      // connection remains in the same activity. Forward that timer replacement.
+      if (activity === "background" && schedule) {
+        this.activeClient?.setConnectionActivity(activity, schedule);
+      }
+      return;
+    }
+    this.activity = activity;
+    if (activity !== "foreground") {
+      if (this.probeIntervalHandle) clearInterval(this.probeIntervalHandle);
+      this.probeIntervalHandle = null;
+      this.probeRequestVersion++;
+      this.probeCycleInFlight = null;
+      this.connectionLastProbedAt.clear();
+    }
+    this.activeClient?.setConnectionActivity(activity, schedule);
+    if (activity === "foreground" && this.started) {
+      this.startProbeTimer();
+      if (!this.activeClient) void this.runProbeCycleNow();
+    }
+  }
+
   async stop(): Promise<void> {
+    this.background.cancel();
     this.hostUpdateVersion += 1;
     this.switchRequestVersion += 1;
     this.probeRequestVersion += 1;
@@ -978,7 +1042,16 @@ export class HostRuntimeController {
     await this.runProbeCycleNow();
   }
 
+  recoverPulseNetwork() {
+    if (!this.started || this.activity === "suspended" || this.snapshot.helloRejection) return;
+    if (this.activeClient) {
+      const options = { verify: true, networkRestored: true };
+      this.activeClient.ensureConnected(options);
+    } else if (this.activity === "foreground") void this.runProbeCycleNow();
+  }
+
   ensureConnected(options?: { verify?: boolean }): void {
+    if (this.activity !== "foreground") return;
     if (options?.verify) {
       this.resetInactiveOnlineProbeBackoff();
     }
@@ -1099,7 +1172,19 @@ export class HostRuntimeController {
     this.setConnectionProbe(connectionId, { status: "available", latencyMs: rttMs });
   }
 
+  async retryConfirmedRoute(connectionId: string) {
+    if (this.activity !== "foreground" || this.snapshot.helloRejection) return;
+    const route = this.host.connections.find((item) => item.id === connectionId);
+    if (!route || route.type !== "directTcp" || route.useTls) return;
+    checkPulseConnection(route, this.host.serverId);
+    this.refusedConnectionIds.delete(route.id);
+    this.connectionLastProbedAt.delete(route.id);
+    if (this.probeCycleInFlight) await this.probeCycleInFlight;
+    if (this.started && !this.snapshot.helloRejection) await this.runProbeCycleNow();
+  }
+
   async runProbeCycleNow(options?: { clearRefusals?: boolean }): Promise<void> {
+    if (this.activity !== "foreground") return;
     if (options?.clearRefusals) {
       this.probeRequestVersion += 1;
       this.refusedConnectionIds.clear();
@@ -1117,6 +1202,20 @@ export class HostRuntimeController {
     });
     this.probeCycleInFlight = cycle;
     return cycle;
+  }
+
+  private reportProbeFailure(
+    rejection: DaemonHelloRejection | null,
+    blocked: PulseNetworkError | null,
+  ): void {
+    if (rejection) {
+      const message = createHelloRejectedError(rejection).message;
+      this.applyConnectionEvent({ type: "connect_failed", message });
+      this.updateSnapshot({
+        ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+        helloRejection: rejection,
+      });
+    } else if (blocked) this.markStartupError(blocked.message);
   }
 
   private async runProbeCycle(): Promise<void> {
@@ -1178,6 +1277,7 @@ export class HostRuntimeController {
 
     let remaining = connectionsToProbe.length;
     let probeHelloRejection: DaemonHelloRejection | null = null;
+    let blocked: PulseNetworkError | null = null;
     let activationLock: Promise<void> | null = null;
 
     // Merge each connection result into the live snapshot map so a slow probe on another
@@ -1240,13 +1340,8 @@ export class HostRuntimeController {
             connectionId: nextConnectionId,
             expectedProbeVersion: requestVersion,
           });
-        } else if (probeHelloRejection) {
-          const message = createHelloRejectedError(probeHelloRejection).message;
-          this.applyConnectionEvent({ type: "connect_failed", message });
-          this.updateSnapshot({
-            ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
-            helloRejection: probeHelloRejection,
-          });
+        } else {
+          this.reportProbeFailure(probeHelloRejection, blocked);
         }
         return;
       }
@@ -1344,6 +1439,7 @@ export class HostRuntimeController {
           let connectedClient: DaemonClient | null = null;
           let shouldCloseClient = false;
           try {
+            checkPulseConnection(connection, this.host.serverId);
             const activeClient =
               this.snapshot.activeConnectionId === connection.id ? this.snapshot.client : null;
 
@@ -1359,8 +1455,14 @@ export class HostRuntimeController {
                   this.onReconcileServerId(this.host.serverId, serverId);
                 } else {
                   await client.close().catch(() => undefined);
-                  throw new Error(
-                    `Connection resolved to ${serverId}, expected ${this.host.serverId}.`,
+                  const denial = pulseDenial(
+                    connection,
+                    this.host.serverId,
+                    new Error("Connection reached a different host"),
+                  );
+                  throw (
+                    denial ??
+                    new Error(`Connection resolved to ${serverId}, expected ${this.host.serverId}.`)
                   );
                 }
               }
@@ -1408,6 +1510,12 @@ export class HostRuntimeController {
             });
           } catch (error) {
             if (this.isCurrentProbeRequest(requestVersion)) {
+              const denial = pulseDenial(connection, this.host.serverId, error);
+              if (denial) {
+                this.refusedConnectionIds.add(connection.id);
+                blocked = denial;
+                await this.closeBlockedConnection(connection, denial);
+              }
               const rejection = getConnectionHelloRejection(error);
               if (rejection) {
                 this.refusedConnectionIds.add(connection.id);
@@ -1604,6 +1712,7 @@ export class HostRuntimeController {
   }
 
   private canProceedForProbe(expectedProbeVersion: number | undefined): boolean {
+    if (this.activity !== "foreground") return false;
     if (expectedProbeVersion === undefined) {
       return true;
     }
@@ -1676,6 +1785,16 @@ export class HostRuntimeController {
     return { agentDirectoryStatus: "idle", agentDirectoryError: null };
   }
 
+  private async closeBlockedConnection(connection: HostConnection, error: unknown) {
+    if (
+      error instanceof PulseNetworkError &&
+      this.activeClient &&
+      this.snapshot.activeConnectionId === connection.id
+    ) {
+      await this.failActiveConnection({ client: this.activeClient, connection, error });
+    }
+  }
+
   private async switchToConnection(input: {
     connectionId: string;
     expectedProbeVersion?: number;
@@ -1702,6 +1821,16 @@ export class HostRuntimeController {
       return;
     }
 
+    try {
+      checkPulseConnection(connection, this.host.serverId);
+    } catch (error) {
+      this.refusedConnectionIds.add(connection.id);
+      await this.closeBlockedConnection(connection, error);
+      if (!this.activeClient) this.markStartupError(toErrorMessage(error));
+      await this.abortSwitchWithClient(existingClient);
+      return;
+    }
+    if (existingClient) this.refusedConnectionIds.delete(connection.id);
     const makeBeforeBreak =
       Boolean(input.keepActiveUntilConnected) &&
       !existingClient &&
@@ -1761,7 +1890,11 @@ export class HostRuntimeController {
       if (!this.isCurrentSwitchRequest(requestVersion) || this.activeClient !== client) return;
       this.attachActiveClient({ client, connection });
     } catch (error) {
-      await this.failActiveConnection({ client, connection, error });
+      await this.failActiveConnection({
+        client,
+        connection,
+        error: pulseDenial(connection, this.host.serverId, error) ?? error,
+      });
     }
   }
 
@@ -1784,7 +1917,7 @@ export class HostRuntimeController {
       await replacement.connect();
     } catch (error) {
       const rejection = getConnectionHelloRejection(error);
-      if (rejection) {
+      if (rejection || pulseDenial(connection, this.host.serverId, error)) {
         this.refusedConnectionIds.add(connection.id);
         const probes = new Map(this.snapshot.probeByConnectionId);
         probes.set(connection.id, { status: "unavailable", latencyMs: null });
@@ -1833,6 +1966,13 @@ export class HostRuntimeController {
       this.deps.mountClientHandlers?.({ client, host: this.host, connection }) ?? null;
     this.unsubscribeClientStatus = client.subscribeConnectionStatus((state) => {
       if (this.activeClient !== client) return;
+      if (state.status === "disconnected") {
+        const denial = pulseDenial(connection, this.host.serverId, new Error(state.reason));
+        if (denial) {
+          void this.failActiveConnection({ client, connection, error: denial });
+          return;
+        }
+      }
       const clientRejection =
         client.helloRejection ??
         (client.authFailureReason
@@ -1872,7 +2012,8 @@ export class HostRuntimeController {
     if (this.activeClient !== client) return;
     this.activeClient = null;
     const rejection = getConnectionHelloRejection(error);
-    if (rejection) this.refusedConnectionIds.add(connection.id);
+    const refused = rejection || error instanceof PulseNetworkError;
+    if (refused) this.refusedConnectionIds.add(connection.id);
     this.unsubscribeClientStatus?.();
     this.unsubscribeClientStatus = null;
     this.unsubscribeClientHandlers?.();
@@ -1884,7 +2025,7 @@ export class HostRuntimeController {
       client: null,
       helloRejection: rejection,
     });
-    if (rejection) {
+    if (refused) {
       const probes = new Map(this.snapshot.probeByConnectionId);
       probes.set(connection.id, { status: "unavailable", latencyMs: null });
       this.updateSnapshot({ probeByConnectionId: probes });
@@ -1900,7 +2041,7 @@ export class HostRuntimeController {
       /* Preserve the compatibility/connection error. */
     }
     if (
-      rejection &&
+      refused &&
       this.host.connections.some((candidate) => !this.refusedConnectionIds.has(candidate.id))
     ) {
       void this.runProbeCycleNow();
@@ -1952,6 +2093,16 @@ const DEFAULT_PASSWORD_SUBMIT_TIMEOUT_MS = 10_000;
 const E2E_STORAGE_KEY = "@paseo:e2e";
 const INITIAL_DAEMON_CONNECTION_HINT_GLOBAL_KEY = "__PASEO_INITIAL_DAEMON_CONNECTION__";
 
+function stripStoredPasswords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripStoredPasswords);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key.toLowerCase() !== "password")
+      .map(([key, entry]) => [key, stripStoredPasswords(entry)]),
+  );
+}
+
 export interface InitialDaemonConnectionHint {
   listen: string;
   useTls?: boolean;
@@ -2002,6 +2153,10 @@ function parseOfferConnectionUrl(input: string): { offer: ConnectionOffer; passw
 
 export function hasConfiguredLocalDaemonOverride(): boolean {
   return readConfiguredLocalDaemonOverride() !== null;
+}
+
+function expectedHostIdentity(serverId: string): string | null {
+  return serverId && !isPlaceholderServerId(serverId) ? serverId : null;
 }
 
 function isPlaceholderServerId(serverId: string): boolean {
@@ -2073,19 +2228,28 @@ export class HostRuntimeStore {
   private registryLoad: Promise<void> | null = null;
   private readonly hostConfirmations = new HostConfirmations();
   private storage: HostRuntimeStorage;
+  private readonly credentialStore: HostCredentialStore | null;
+  private readonly secureCredentialMode: boolean;
   private replicaCache: ReplicaCache;
   private readonly revokePushNotifications: typeof revokePushNotifications;
   private readonly onHostTrustReset: (serverId: string) => void;
+  private pulseMode?: PulseMode;
+  private pulseSchedule?: Schedule;
+  private visible = true;
+  private unsubscribePulse?: () => void;
 
   constructor(input?: {
     deps?: HostRuntimeControllerDeps;
     storage?: HostRuntimeStorage;
+    credentialStore?: HostCredentialStore;
     replicaRowStore?: ReplicaRowStore;
     revokePushNotifications?: typeof revokePushNotifications;
     onHostTrustReset?: (serverId: string) => void;
   }) {
     this.deps = input?.deps ?? createDefaultDeps((serverId) => this.getClient(serverId));
     this.storage = input?.storage ?? AsyncStorage;
+    this.credentialStore = input?.credentialStore ?? pulseCredentialStore();
+    this.secureCredentialMode = isPulseAndroid || input?.credentialStore !== undefined;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore());
     this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
     this.onHostTrustReset =
@@ -2180,6 +2344,10 @@ export class HostRuntimeStore {
           shouldPersistHosts = true;
         }
         profiles = registry.hosts.filter((entry) => !isPlaceholderServerId(entry.serverId));
+        if (this.secureCredentialMode) {
+          profiles = await Promise.all(profiles.map((profile) => this.loadHostCredential(profile)));
+          shouldPersistHosts ||= registry.hosts.some((profile) => Boolean(profile.password));
+        }
         if (profiles.length !== registry.hosts.length) {
           shouldPersistHosts = true;
         }
@@ -2193,10 +2361,43 @@ export class HostRuntimeStore {
       this.hostRegistryStatus = "ready";
       this.emitHostList();
       if (shouldPersistHosts) {
-        void this.persistHosts().catch((error) =>
-          console.error("[HostRuntime] Failed to persist host registry", error),
-        );
+        await this.persistHosts().catch(async () => {
+          console.error("[HostRuntime] Host registry migration persistence failed");
+          if (this.secureCredentialMode) {
+            await this.storage.removeItem(REGISTRY_STORAGE_KEY).catch(() => {
+              console.error("[HostRuntime] Unsafe legacy host registry could not be removed");
+            });
+          }
+        });
       }
+    }
+  }
+
+  private async loadHostCredential(profile: HostProfile): Promise<HostProfile> {
+    if (profile.password) {
+      if (!this.credentialStore) {
+        console.warn("[HostRuntime] Secure credential migration unavailable");
+        return profile;
+      }
+      try {
+        await this.credentialStore.set(profile.serverId, profile.password);
+      } catch {
+        console.warn("[HostRuntime] Secure credential migration unavailable");
+        try {
+          await this.credentialStore.remove(profile.serverId);
+        } catch {
+          console.warn("[HostRuntime] Secure credential cleanup unavailable");
+        }
+      }
+      return profile;
+    }
+    if (!this.credentialStore) return profile;
+    try {
+      const password = await this.credentialStore.get(profile.serverId);
+      return password ? { ...profile, password } : profile;
+    } catch {
+      console.warn("[HostRuntime] Secure credential unavailable");
+      return profile;
     }
   }
 
@@ -2220,9 +2421,9 @@ export class HostRuntimeStore {
         timeoutMs: DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS,
       });
     } catch (error) {
+      if (error instanceof PulseNetworkError) return;
       console.warn("[HostRuntime] bootstrap probe failed", {
-        endpoint: LOCALHOST_FALLBACK_ENDPOINT,
-        error,
+        category: classifyConnectionFailure(error),
       });
     }
   }
@@ -2261,11 +2462,11 @@ export class HostRuntimeStore {
         });
         return;
       } catch (error) {
+        if (error instanceof PulseNetworkError) return;
         if (attempt === 1 || attempt % 10 === 0) {
           console.warn("[HostRuntime] configured bootstrap probe failed", {
-            endpoint,
             attempt,
-            error,
+            category: classifyConnectionFailure(error),
           });
         }
         await delay(CONFIGURED_OVERRIDE_BOOTSTRAP_RETRY_MS);
@@ -2295,10 +2496,9 @@ export class HostRuntimeStore {
       });
       return true;
     } catch (error) {
+      if (error instanceof PulseNetworkError) return false;
       console.warn("[HostRuntime] initial connection hint probe failed", {
-        listen: hint.listen,
-        useTls: hint.useTls,
-        error,
+        category: classifyConnectionFailure(error),
       });
       return false;
     }
@@ -2413,6 +2613,7 @@ export class HostRuntimeStore {
   }
 
   async probeAndUpsertConnection(input: {
+    lanApproval?: LanApproval;
     connection: HostConnection;
     password?: string;
     label?: string;
@@ -2421,8 +2622,15 @@ export class HostRuntimeStore {
     if (input.connection.type === "relay") {
       throw new Error("Cannot probe a relay connection without a server id.");
     }
+    const approval = input.lanApproval;
+    checkPulseConnection(input.connection, null, approval);
+    const saved = approval
+      ? this.hosts.find((host) =>
+          host.connections.some((c) => c.type === "directTcp" && c.endpoint === approval.endpoint),
+        )
+      : undefined;
     const probeHost: HostProfile = {
-      serverId: "",
+      serverId: saved?.serverId ?? "",
       ...(input.password ? { password: input.password } : {}),
       label: input.label ?? input.connection.id,
       appearance: defaultHostAppearance(),
@@ -2432,11 +2640,28 @@ export class HostRuntimeStore {
       createdAt: new Date(0).toISOString(),
       updatedAt: new Date(0).toISOString(),
     };
-    const { client, serverId, hostname } = await this.deps.connectToDaemon({
-      host: probeHost,
-      connection: input.connection,
-      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-    });
+    const { client, serverId, hostname } = await this.deps
+      .connectToDaemon({
+        host: probeHost,
+        connection: input.connection,
+        ...(approval ? { lanApproval: approval } : {}),
+        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      })
+      .catch((error) => {
+        if (approval) discardLan(approval);
+        throw error;
+      });
+    if (approval) {
+      try {
+        if (saved && (saved.serverId !== serverId || !this.hosts.includes(saved)))
+          throw new PulseNetworkError();
+        bindLan(approval, serverId);
+      } catch (error) {
+        discardLan(approval);
+        await client.close().catch(() => undefined);
+        throw error;
+      }
+    }
     const profile = await this.upsertHostConnection({
       serverId,
       label: input.label ?? hostname ?? undefined,
@@ -2448,6 +2673,7 @@ export class HostRuntimeStore {
   }
 
   async probeAndUpsertDirectConnection(input: {
+    lanApproval?: LanApproval;
     endpoint: string;
     useTls?: boolean;
     password?: string;
@@ -2456,6 +2682,7 @@ export class HostRuntimeStore {
     const endpoint = normalizeHostPort(input.endpoint);
     const password = input.password?.trim();
     return this.probeAndUpsertConnection({
+      lanApproval: input.lanApproval,
       label: input.label,
       password,
       connection: {
@@ -2633,6 +2860,22 @@ export class HostRuntimeStore {
   }
 
   async setHostPassword(serverId: string, password: string): Promise<void> {
+    if (this.secureCredentialMode && password && this.credentialStore) {
+      try {
+        await this.credentialStore.set(serverId, password);
+      } catch {
+        console.warn(
+          "[HostRuntime] Secure credential write unavailable; keeping it for this session",
+        );
+        try {
+          await this.credentialStore.remove(serverId);
+        } catch {
+          console.warn("[HostRuntime] Secure credential cleanup unavailable");
+        }
+      }
+    } else if (this.secureCredentialMode && !password && this.credentialStore) {
+      await this.credentialStore.remove(serverId);
+    }
     await this.updateHost(serverId, (host) => {
       const { password: _previous, ...rest } = host;
       return password ? { ...rest, password } : rest;
@@ -2728,6 +2971,9 @@ export class HostRuntimeStore {
   }
 
   async removeHost(serverId: string): Promise<void> {
+    if (this.secureCredentialMode && this.credentialStore) {
+      await this.credentialStore.remove(serverId);
+    }
     await this.revokePushNotifications({ client: this.getClient(serverId), serverId });
     this.onHostTrustReset(serverId);
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
@@ -2782,7 +3028,25 @@ export class HostRuntimeStore {
       password: input.password,
       now,
     });
+    if (identityReplaced && this.secureCredentialMode && this.credentialStore) {
+      await this.credentialStore.remove(input.serverId);
+    }
+    if (input.password && this.secureCredentialMode && this.credentialStore) {
+      try {
+        await this.credentialStore.set(input.serverId, input.password);
+      } catch {
+        console.warn(
+          "[HostRuntime] Secure credential write unavailable; keeping it for this session",
+        );
+        try {
+          await this.credentialStore.remove(input.serverId);
+        } catch {
+          console.warn("[HostRuntime] Secure credential cleanup unavailable");
+        }
+      }
+    }
     if (identityReplaced) {
+      revokeHostLan(input.serverId);
       this.onHostTrustReset(input.serverId);
     }
     this.setHostsAndSync(next, {
@@ -2818,14 +3082,29 @@ export class HostRuntimeStore {
     },
   ): void {
     this.hosts = hosts;
+    reconcileLan(hosts);
     this.syncHosts(hosts, options);
     this.emitHostList();
   }
 
   private async persistHosts(hosts = this.hosts): Promise<void> {
+    const persistedHosts = this.secureCredentialMode
+      ? hosts.map(({ password: _password, ...host }) => host)
+      : hosts;
+    const unreadable = this.secureCredentialMode
+      ? {
+          hosts: this.unreadableHosts.hosts.map(stripStoredPasswords),
+          connectionsByServerId: new Map(
+            [...this.unreadableHosts.connectionsByServerId].map(([serverId, entries]) => [
+              serverId,
+              entries.map(stripStoredPasswords),
+            ]),
+          ),
+        }
+      : this.unreadableHosts;
     await this.storage.setItem(
       REGISTRY_STORAGE_KEY,
-      JSON.stringify(writeHostRegistry(hosts, this.unreadableHosts)),
+      JSON.stringify(writeHostRegistry(persistedHosts, unreadable)),
     );
   }
 
@@ -2835,6 +3114,9 @@ export class HostRuntimeStore {
    */
   private async readStoredRegistry(): Promise<unknown[] | null> {
     const raw = await this.storage.getItem(REGISTRY_STORAGE_KEY);
+    if (this.secureCredentialMode) {
+      await this.storage.removeItem(`${REGISTRY_STORAGE_KEY}:unreadable`);
+    }
     if (raw === null) return null;
     try {
       const value: unknown = JSON.parse(raw);
@@ -2842,7 +3124,11 @@ export class HostRuntimeStore {
     } catch {
       // Not JSON: copied aside below.
     }
-    await this.storage.setItem(`${REGISTRY_STORAGE_KEY}:unreadable`, raw);
+    if (this.secureCredentialMode) {
+      await this.storage.removeItem(REGISTRY_STORAGE_KEY);
+    } else {
+      await this.storage.setItem(`${REGISTRY_STORAGE_KEY}:unreadable`, raw);
+    }
     return null;
   }
 
@@ -2905,6 +3191,8 @@ export class HostRuntimeStore {
         onRelayProtectedSecurityNegotiated: (pin) => void this.pinRelayProtectedSecurity(pin),
       });
       this.controllers.set(host.serverId, controller);
+      if (this.pulseMode)
+        controller.background.update(this.visible, this.pulseMode, false, this.pulseSchedule);
       useSessionStore.getState().initializeSession(host.serverId, null);
       this.startDirectory(host.serverId, controller);
       const initialSnapshot = controller.getSnapshot();
@@ -2929,7 +3217,10 @@ export class HostRuntimeStore {
             : {},
         )
         .catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = "Connection failed";
+          console.warn("[HostRuntime] startup connection failed", {
+            category: classifyConnectionFailure(error),
+          });
           controller.markStartupError(message);
         });
       this.emit(host.serverId);
@@ -3179,15 +3470,63 @@ export class HostRuntimeStore {
     return earliestServerId;
   }
 
+  recoverPulseNetwork() {
+    if (!this.pulseMode) return;
+    this.refreshPulse();
+    for (const controller of this.controllers.values()) controller.recoverPulseNetwork();
+  }
+
   ensureConnectedAll(options?: { verify?: boolean }): void {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
     }
   }
 
+  refreshPulse() {
+    if (!this.pulseMode) return;
+    const busy = new Set<string>();
+    if (smartMinutes(this.pulseMode)) {
+      const sessions = useSessionStore.getState().sessions;
+      for (const id of this.controllers.keys()) {
+        if (!hasWork(sessions[id])) continue;
+        // A routed session needs its gateway, even if the gateway has no work of its own.
+        let current = id;
+        while (!busy.has(current)) {
+          busy.add(current);
+          const route = this.controllers.get(current)?.getSnapshot().activeConnection;
+          if (route?.type !== "routed") break;
+          current = route.endpoint;
+        }
+      }
+    }
+    for (const [id, controller] of this.controllers)
+      controller.background.update(this.visible, this.pulseMode, busy.has(id), this.pulseSchedule);
+  }
+
+  setPulseMode(mode: PulseMode, schedule?: Schedule) {
+    this.pulseSchedule = schedule;
+    if (mode === this.pulseMode) {
+      this.refreshPulse();
+      return;
+    }
+    this.pulseMode = mode;
+    this.unsubscribePulse?.();
+    if (smartMinutes(mode)) {
+      this.unsubscribePulse = useSessionStore.subscribe((state, previous) => {
+        for (const id of this.controllers.keys()) {
+          const next = state.sessions[id];
+          const old = previous.sessions[id];
+          if (next?.agents !== old?.agents || next?.pendingPermissions !== old?.pendingPermissions)
+            return this.refreshPulse();
+        }
+      });
+    }
+    this.refreshPulse();
+  }
+
   setAppVisible(visible: boolean): void {
-    // Keep normal reconnect backoff running while hidden, for as long as the OS
-    // lets us execute. Foregrounding bypasses that backoff without closing healthy sockets.
+    this.visible = visible;
+    this.refreshPulse();
     if (!visible) {
       void this.replicaCache.flush();
       return;
@@ -3196,6 +3535,9 @@ export class HostRuntimeStore {
     this.ensureConnectedAll({ verify: true });
   }
 
+  retryConfirmedRoute(serverId: string, connectionId: string) {
+    return this.controllers.get(serverId)?.retryConfirmedRoute(connectionId);
+  }
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
     if (serverId) {
       return this.controllers.get(serverId)?.runProbeCycleNow(options) ?? Promise.resolve();
@@ -3548,6 +3890,7 @@ export interface HostMutations {
     label?: string;
   }) => Promise<HostProfile>;
   probeAndUpsertDirectConnection: (input: {
+    lanApproval?: LanApproval;
     endpoint: string;
     useTls?: boolean;
     password?: string;

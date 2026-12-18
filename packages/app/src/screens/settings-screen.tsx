@@ -163,6 +163,8 @@ import { returnFromSettings, type SettingsView } from "@/navigation/settings-nav
 import { isNative, isWeb } from "@/constants/platform";
 import { useOpenOnboarding } from "@/onboarding";
 import { builtinSidebarNavIcon } from "@/sidebar-nav";
+import { isPulseBuild } from "@/constants/build-profile";
+import { useMobileUpdateState, useRefreshMobileUpdates } from "@/updates/mobile-update-source";
 
 // ---------------------------------------------------------------------------
 // View model
@@ -582,7 +584,7 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
             <Text style={styles.aboutValue}>{appVersionText}</Text>
           </SettingsRow>
           <WhatsNewRow />
-          {isDesktopApp ? <DesktopAppUpdateRow /> : null}
+          {isDesktopApp ? <DesktopAppUpdateRow /> : <MobileAppUpdateRow />}
         </SettingsCard>
       </SettingsSection>
       <DiagnosticsSection {...diagnostics} />
@@ -591,6 +593,91 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
       </View>
     </>
   );
+}
+
+function MobileAppUpdateRow() {
+  const { t } = useTranslation();
+  const { settings, updateSettings, isLoading } = useAppSettings();
+  const [failed, setFailed] = useState(false);
+  const changeCheck = useCallback(
+    (pulseCheckOnOpen: boolean) => {
+      setFailed(false);
+      void updateSettings({ pulseCheckOnOpen }).catch(() => setFailed(true));
+    },
+    [updateSettings],
+  );
+  const state = useMobileUpdateState();
+  const refresh = useRefreshMobileUpdates();
+  const isChecking = state.status === "checking";
+  const official = state.result?.official;
+  const pulse = state.result?.pulse;
+
+  const handleRefresh = useCallback(() => {
+    void refresh();
+  }, [refresh]);
+
+  return (
+    <View style={settingsStyles.rowBorder}>
+      {isPulseBuild ? (
+        <SettingsSwitch
+          label={t("settings.about.mobileUpdates.onOpen")}
+          value={settings.pulseCheckOnOpen !== false}
+          onValueChange={changeCheck}
+          disabled={isLoading}
+          error={failed ? t("settings.notifications.background.failed") : undefined}
+        />
+      ) : null}
+      <SettingsRow
+        label={t("settings.about.mobileUpdates.official")}
+        hint={getMobileOfficialUpdateHint(t, state)}
+      >
+        <View style={styles.aboutUpdateActions}>
+          <Button
+            variant="outline"
+            onPress={handleRefresh}
+            disabled={isChecking}
+            testID="settings-mobile-update-refresh"
+          >
+            {isChecking
+              ? t("settings.about.mobileUpdates.checking")
+              : t("settings.about.mobileUpdates.refresh")}
+          </Button>
+          {official ? (
+            <Text style={styles.aboutValue}>{formatVersionWithPrefix(official.latestVersion)}</Text>
+          ) : null}
+        </View>
+      </SettingsRow>
+      {isPulseBuild ? (
+        <View style={settingsStyles.rowBorder}>
+          <SettingsRow
+            label={t("settings.about.mobileUpdates.pulse")}
+            hint={t("settings.about.mobileUpdates.pulseLocalOnly")}
+          >
+            <Text style={styles.aboutValue}>
+              {pulse?.currentVersion
+                ? formatVersionWithPrefix(pulse.currentVersion)
+                : t("settings.about.mobileUpdates.unknownVersion")}
+            </Text>
+          </SettingsRow>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function getMobileOfficialUpdateHint(
+  t: TFunction,
+  state: ReturnType<typeof useMobileUpdateState>,
+): string {
+  if (state.status === "checking") return t("settings.about.mobileUpdates.checking");
+  if (state.status === "error") return t("settings.about.mobileUpdates.failed");
+  if (!state.result) return t("settings.about.mobileUpdates.notChecked");
+  if (state.result.official.status === "available") {
+    return t("settings.about.mobileUpdates.available", {
+      version: formatVersionWithPrefix(state.result.official.latestVersion),
+    });
+  }
+  return t("settings.about.mobileUpdates.upToDate");
 }
 
 function WhatsNewRow() {

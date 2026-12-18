@@ -110,6 +110,7 @@ function createMockTransport() {
     transport,
     sent,
     triggerOpen: (options?: {
+      serverId?: string;
       preserveSent?: boolean;
       features?: Record<string, boolean>;
       skipServerInfo?: boolean;
@@ -129,7 +130,7 @@ function createMockTransport() {
             type: "status",
             payload: {
               status: "server_info",
-              serverId: `srv_test_${serverInfoOrdinal++}`,
+              serverId: options?.serverId ?? `srv_test_${serverInfoOrdinal++}`,
               hostname: null,
               version: null,
               features: options?.features ?? { ownedSubscriptions: true },
@@ -1813,6 +1814,143 @@ test("connect during a scheduled retry reconnects immediately without leaving th
   }
 });
 
+test("Pulse network recovery shares one reconnect and respects suspension", async () => {
+  useHeartbeatClock();
+  try {
+    const sockets = [createMockTransport(), createMockTransport()];
+    let opened = 0;
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "pulse",
+      transportFactory: () => sockets[opened++]!.transport,
+    });
+    clients.push(client);
+    const ready = client.connect();
+    sockets[0]!.triggerOpen();
+    await ready;
+    client.setConnectionActivity("background");
+    sockets[0]!.triggerClose({ code: 1001, reason: "offline" });
+    client.ensureConnected({ verify: true });
+    expect(opened).toBe(1);
+    const recover = () => client.ensureConnected({ verify: true, networkRestored: true });
+    recover();
+    recover();
+    expect(opened).toBe(2);
+    sockets[1]!.triggerOpen();
+    expect(client.isConnected).toBe(true);
+    client.setConnectionActivity("suspended");
+    recover();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(opened).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("Pulse reconnects when background restrictions lift after suspension", async () => {
+  useHeartbeatClock();
+  const sockets = [createMockTransport(), createMockTransport()];
+  let opened = 0;
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "pulse-restriction-lifted",
+    transportFactory: () => sockets[opened++]!.transport,
+  });
+  clients.push(client);
+  const ready = client.connect();
+  sockets[0]!.triggerOpen();
+  await ready;
+
+  client.setConnectionActivity("suspended");
+  expect(client.isConnected).toBe(false);
+  expect(opened).toBe(1);
+
+  client.setConnectionActivity("background");
+  expect(opened).toBe(2);
+  sockets[1]!.triggerOpen();
+  expect(client.isConnected).toBe(true);
+});
+
+test("Pulse restoration bursts cannot spend a fresh retry budget after each failure", async () => {
+  useHeartbeatClock();
+  const sockets = Array.from({ length: 10 }, () => createMockTransport());
+  let opened = 0;
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "pulse",
+    transportFactory: () => sockets[opened++].transport,
+  });
+  clients.push(client);
+  const ready = client.connect();
+  sockets[0].triggerOpen();
+  await ready;
+  client.setConnectionActivity("background");
+  const recover = () => client.ensureConnected({ verify: true, networkRestored: true });
+  const fail = () => sockets[opened - 1].triggerClose({ code: 1001, reason: "offline" });
+  fail();
+  recover();
+  expect(opened).toBe(2);
+  fail();
+  for (const wait of [30, 60, 120]) {
+    const before = opened;
+    await vi.advanceTimersByTimeAsync(wait * 1000 - 1);
+    recover();
+    expect(opened).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(opened).toBe(before + 1);
+    fail();
+  }
+  recover();
+  await vi.advanceTimersByTimeAsync(300000);
+  expect(opened).toBe(5);
+  client.setConnectionActivity("foreground");
+  client.ensureConnected({ verify: true });
+  expect(opened).toBe(6);
+});
+
+test("Pulse background slows a pending retry, caps offline work and resumes only on foreground", async () => {
+  useHeartbeatClock();
+  try {
+    const sockets = Array.from({ length: 6 }, () => createMockTransport());
+    let opened = 0;
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "pulse",
+      transportFactory: () => sockets[opened++].transport,
+    });
+    clients.push(client);
+    const ready = client.connect();
+    sockets[0].triggerOpen();
+    await ready;
+    sockets[0].triggerClose({ code: 1001, reason: "offline" });
+    client.setConnectionActivity("background");
+    for (const wait of [15, 30, 60, 120]) {
+      const count = opened;
+      await vi.advanceTimersByTimeAsync(wait * 1000 - 1);
+      expect(opened).toBe(count);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(opened).toBe(count + 1);
+      sockets[count].triggerClose({ code: 1001, reason: "offline" });
+    }
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(opened).toBe(5);
+    client.setConnectionActivity("suspended");
+    client.ensureConnected({ verify: true });
+    await expect(client.connect()).rejects.toThrow();
+    expect(opened).toBe(5);
+    client.setConnectionActivity("foreground");
+    client.ensureConnected({ verify: true });
+    sockets[5].triggerOpen();
+    expect(client.isConnected).toBe(true);
+    client.setConnectionActivity("suspended");
+    expect(client.isConnected).toBe(false);
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(opened).toBe(6);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("disabling reconnect cancels a pending retry until explicitly resumed", async () => {
   useHeartbeatClock();
   try {
@@ -3330,6 +3468,45 @@ test("foreground replaces a stale connect attempt and retries at the base delay 
   expect(client.getConnectionState().status).toBe("connected");
 });
 
+test.each(["srv_test_1", null])(
+  "foreground reconnect rejects a different host with expectedServerId %s",
+  async (expectedServerId) => {
+    useHeartbeatClock();
+    const socket = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test",
+      clientId: "foreground-host-bound",
+      expectedServerId,
+      transportFactory: () => socket.transport,
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    socket.triggerOpen();
+    await connecting;
+
+    const pending = client.sendAgentMessage("shared", "first", { messageId: "once" });
+    expect(socket.sent.map(parseSentFrame)).toMatchObject([
+      { type: "send_agent_message_request", agentId: "shared", messageId: "once" },
+    ]);
+    socket.triggerClose();
+    await expect(pending).rejects.toThrow();
+    client.ensureConnected({ verify: true });
+    client.ensureConnected({ verify: true });
+    const queued = client.sendAgentMessage("shared", "second");
+    // The same address now answers with srv_test_2.
+    socket.triggerOpen();
+    expect(client.isConnected).toBe(false);
+    expect(client.getLastServerInfoMessage()).toBeNull();
+    await expect(queued).rejects.toThrow();
+    expect(socket.sent).toEqual([]);
+
+    client.ensureConnected({ verify: true });
+    socket.triggerOpen({ serverId: "srv_test_1" });
+    expect(client.isConnected).toBe(true);
+    expect(socket.sent).toEqual([]);
+  },
+);
+
 test("foreground preserves RPCs waiting for a pending handshake", async () => {
   useHeartbeatClock();
   const stalled = new FakeDaemon();
@@ -3879,6 +4056,127 @@ test("a joined latency measurement outlives a silent foreground window until its
 async function suspendFor(ms: number): Promise<void> {
   vi.setSystemTime(Date.now() + ms);
 }
+
+test("Pulse shares one healthy background cadence and retires stale native callbacks on resume", async () => {
+  useHeartbeatClock();
+  const daemon = new FakeDaemon();
+  const { client } = connectThroughReplacements("cadence", [daemon]);
+  const ready = client.connect();
+  daemon.openConnection();
+  await ready;
+  const jobs = new Map<() => void, number>();
+  client.setConnectionActivity("background", (fn, ms) => {
+    jobs.set(fn, ms);
+    return () => jobs.delete(fn);
+  });
+  for (const delay of [10000, 20000, 20000]) {
+    expect([...jobs.values()]).toEqual([delay]);
+    const next = [...jobs.keys()][0];
+    jobs.delete(next);
+    await suspendFor(delay);
+    next();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const stale = [...jobs.keys()][0];
+  client.setConnectionActivity("foreground");
+  client.ensureConnected({ verify: true });
+  stale();
+  expect(jobs.size).toBe(0);
+  expect(daemon.pingTimestamps()).toHaveLength(4);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(daemon.pingTimestamps()).toHaveLength(5);
+});
+
+test("Pulse moves heartbeat, ping timeout, retry and handshake deadlines while JS timers are paused", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  first.daemonGoesSilent();
+  const { client, attempts } = connectThroughReplacements("timers", [first, new FakeDaemon()], {
+    connectTimeoutMs: 8000,
+  });
+  const ready = client.connect();
+  first.openConnection();
+  await ready;
+  const jobs = new Map<() => void, number>();
+  const runNext = async (delay: number) => {
+    expect([...jobs.values()]).toEqual([delay]);
+    const next = [...jobs.keys()][0];
+    jobs.delete(next);
+    await suspendFor(delay);
+    next();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  client.setConnectionActivity("background", (fn, ms) => {
+    jobs.set(fn, ms);
+    return () => jobs.delete(fn);
+  });
+  await runNext(10000);
+  await runNext(15000);
+  await runNext(20000);
+  await runNext(15000);
+  expect(first.closesFromClient()).toHaveLength(1);
+  await runNext(15000);
+  expect(attempts()).toBe(2);
+  await runNext(8000);
+  expect([...jobs.values()]).toEqual([30000]);
+  client.setConnectionActivity("suspended");
+  expect(jobs.size).toBe(0);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(attempts()).toBe(2);
+});
+
+test("Pulse sync checks fill a missing heartbeat without extra pings or reconnects", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  first.daemonAnswersPingsAfter("fast");
+  const { client, attempts } = connectThroughReplacements("pulse-sync", [first, new FakeDaemon()]);
+  const ready = client.connect();
+  first.openConnection();
+  await ready;
+  const check = () =>
+    client.ensureConnected({ verify: true, networkRestored: true, syncCheck: true });
+  client.setConnectionActivity("background");
+  await vi.advanceTimersByTimeAsync(22_000);
+  expect(first.pingTimestamps()).toHaveLength(2);
+  check();
+  expect(first.pingTimestamps()).toHaveLength(2);
+  await suspendFor(22_000);
+  check();
+  check();
+  expect(first.pingTimestamps()).toHaveLength(3);
+  client.setConnectionActivity("suspended");
+  await suspendFor(45_000);
+  check();
+  expect(attempts()).toBe(1);
+});
+
+test.each([true, false])(
+  "Pulse checks a socket after sleeping beyond the lease, responsive=%s",
+  async (responsive) => {
+    useHeartbeatClock();
+    const first = new FakeDaemon();
+    const next = new FakeDaemon();
+    const { client, attempts } = connectThroughReplacements("pulse-lease", [first, next]);
+    const ready = client.connect();
+    first.openConnection();
+    await ready;
+    client.setConnectionActivity("background");
+    await vi.advanceTimersByTimeAsync(11_000);
+    const before = first.pingTimestamps().length;
+    expect(before).toBe(1);
+    await suspendFor(190_000);
+    expect(first.pingTimestamps()).toHaveLength(before);
+    if (responsive) first.daemonAnswersPingsAfter("fast");
+    else first.daemonGoesSilent();
+    for (let i = 0; i < 3; i++) client.ensureConnected({ verify: true, networkRestored: true });
+    expect(first.pingTimestamps()).toHaveLength(before + 1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(first.closesFromClient()).toHaveLength(responsive ? 0 : 1);
+    expect(attempts()).toBe(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(attempts()).toBe(responsive ? 1 : 2);
+  },
+);
 
 test("a foreground window that spanned a second suspension is discarded when the timer fires first", async () => {
   useHeartbeatClock();

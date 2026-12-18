@@ -111,7 +111,7 @@ import { LegacyAgentSkillsMigration } from "@/agent-skills/legacy-migration";
 import { legacyFavoriteProfileMigration } from "@/agent-profiles/migration";
 import { listenToDesktopEvent } from "@/desktop/electron/events";
 import { desktopWindowChromeHost } from "@/desktop/window-chrome-host";
-import { getDesktopHost } from "@/desktop/host";
+import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
 import { loadDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { RosettaCalloutSource } from "@/desktop/updates/rosetta-callout-source";
 import { UpdateCalloutSource } from "@/desktop/updates/update-callout-source";
@@ -128,6 +128,9 @@ import {
 } from "@/hooks/open-project-launch";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useOpenProject } from "@/hooks/use-open-project";
+import { isPulseAndroid } from "@/constants/build-profile";
+import { PulseBackgroundSettings } from "@/runtime/pulse-background-settings";
+import { MobileUpdateCheckHost } from "@/updates/mobile-update-source";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useOpenAgentListGesture } from "@/mobile-panels/gestures";
 import { MobilePanelsProvider, useIsMobilePanelActive } from "@/mobile-panels/provider";
@@ -290,6 +293,7 @@ async function shouldStartBuiltInDaemon(): Promise<boolean> {
 function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const store = getHostRuntimeStore();
+    if (isPulseAndroid) return;
     return bindHostRuntimeAppState(store, AppState);
   }, []);
 
@@ -906,6 +910,8 @@ function NotificationOpenBridge() {
 function RuntimeProviders({ children }: { children: ReactNode }) {
   return (
     <HostRuntimeBootstrapProvider>
+      {isPulseAndroid ? <PulseBackgroundSettings /> : null}
+      {!isElectronRuntime() ? <MobileUpdateCheckHost /> : null}
       <NotificationOpenBridge />
       <SidebarCalloutProvider>
         <ProvidersWrapper>{children}</ProvidersWrapper>

@@ -65,6 +65,32 @@ function makeDeps(
 }
 
 describe("loadAppSettingsFromStorage", () => {
+  it("persists Pulse stop across restarts and rejects unknown modes", async () => {
+    const deps = makeDeps();
+    const queryClient = new QueryClient();
+    await saveAppSettings({
+      queryClient,
+      deps,
+      updates: { pulseTaskAlerts: false, pulseCheckOnOpen: false },
+    });
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      pulseTaskAlerts: false,
+      pulseCheckOnOpen: false,
+    });
+    for (const pulseBackground of [
+      "always",
+      "save",
+      "smartShort",
+      "smart",
+      "smartLong",
+      "stopped",
+    ] as const) {
+      await saveAppSettings({ queryClient, deps, updates: { pulseBackground } });
+      expect((await loadAppSettingsFromStorage(deps)).pulseBackground).toBe(pulseBackground);
+    }
+    await deps.storage.setItem(APP_SETTINGS_KEY, JSON.stringify({ pulseBackground: "unknown" }));
+    expect((await loadAppSettingsFromStorage(deps)).pulseBackground).toBe("stopped");
+  });
   it("persists file panel associations, including panels absent from this host", async () => {
     const deps = makeDeps();
     const queryClient = new QueryClient();

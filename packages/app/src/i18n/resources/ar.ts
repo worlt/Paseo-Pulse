@@ -2810,6 +2810,33 @@ export const ar: TranslationResources = {
       empty: "تظهر لوحات الملفات هنا عندما تضيف إحدى الإضافات لوحة",
     },
     notifications: {
+      background: {
+        label: "اتصال الخلفية",
+        smart: "ذكي · {{minutes}} د",
+        tasks: "تنبيهات مهام الهاتف",
+        tasksHint:
+          "تتطلب التنبيهات أن يستقبل الهاتف أحداث المضيف. قد يؤدي انقطاع الاتصال في الخلفية أو قيود توفير الطاقة إلى تفويتها. لا يوفر Relay إشعارات دون اتصال.",
+        syncLabel: "مزامنة مهام الهاتف",
+        syncStart: "مزامنة الآن",
+        syncStop: "إيقاف المزامنة",
+        syncTitle: "جارٍ مزامنة تقدم مهام الهاتف",
+        syncHint:
+          "مزامنة المهام التي بدأها هذا الهاتف لمدة تصل إلى دقيقتين من وقت النشاط. قد يوقف السكون العميق وقيود الطاقة اتصال الشبكة، وستتم إعادة المحاولة بعد الاستيقاظ.",
+        syncEnded: "انتهت المزامنة دون التأثير في مهام الكمبيوتر.",
+        syncUnavailable: "تعذر بدء المزامنة. تحقق من المهام والاتصال والإشعارات وتوفير الطاقة.",
+        retryOpen: "تعذر فتح الإشعار. تحقق من الاتصال بالمضيف وأعد المحاولة.",
+        save: "توفير الطاقة",
+        always: "دائم",
+        stopped: "متوقف",
+        smartHint:
+          "يبقى الاتصال أثناء العمل ولمدة تصل إلى {{minutes}} د بعد انتهائه أو عند انتظار الرد.",
+        saveHint: "ينقطع الاتصال عند مغادرة التطبيق ويعود عند الرجوع.",
+        alwaysHint: "يحاول البقاء متصلاً حتى عند الخمول ويستهلك بطارية أكثر.",
+        stoppedHint: "اختر وضعًا آخر للاستئناف. يستمر العمل على الكمبيوتر.",
+        limit: "يتطلب الإشعارات. يتوقف عند انخفاض البطارية أو توفير الطاقة وقد تتأخر التنبيهات.",
+        stop: "إيقاف الاتصال",
+        failed: "تعذر الحفظ. حاول مجددًا.",
+      },
       title: "الإشعارات",
       enabled: {
         label: "تفعيل الإشعارات",
@@ -3122,6 +3149,19 @@ export const ar: TranslationResources = {
       connectedHosts: "المضيفين المتصلين",
       offline: "غير متصل",
       versionDiffers: "الإصدار يختلف عن هذا الجهاز",
+      mobileUpdates: {
+        onOpen: "التحقق من التحديثات الرسمية عند الفتح",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "الافراج عن القناة",
         description: "قم بالتبديل إلى Beta للحصول على التحديثات عاجلاً والمساعدة في تشكيلها",

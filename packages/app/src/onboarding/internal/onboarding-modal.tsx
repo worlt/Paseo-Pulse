@@ -3,25 +3,47 @@ import { useTranslation } from "react-i18next";
 import { Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
-import { AdaptiveModalSheet, SheetFooter } from "@/components/adaptive-modal-sheet";
+import {
+  AdaptiveModalSheet,
+  SheetFooter,
+} from "@/components/adaptive-modal-sheet";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useProjectSuggestions, type ProjectSuggestionsController } from "@/project-suggestions";
+import { localizeProductName } from "@/constants/product-brand";
+import {
+  useProjectSuggestions,
+  type ProjectSuggestionsController,
+} from "@/project-suggestions";
 import type { Theme } from "@/styles/theme";
-import type { OnboardingModel, OnboardingState, OnboardingStepId } from "./model";
-import { useOrchestrationSetup, type OrchestrationSetupController } from "./orchestration-setup";
+import type {
+  OnboardingModel,
+  OnboardingState,
+  OnboardingStepId,
+} from "./model";
+import {
+  useOrchestrationSetup,
+  type OrchestrationSetupController,
+} from "./orchestration-setup";
 import { SETUP_CARD_FRAME } from "./setup-card";
 import { OnboardingStepContent } from "./steps";
 
 type OpenState = Extract<OnboardingState, { status: "open" }>;
 
 const ThemedCheck = withUnistyles(Check);
-const accentForegroundMapping = (theme: Theme) => ({ color: theme.colors.accentForeground });
+const accentForegroundMapping = (theme: Theme) => ({
+  color: theme.colors.accentForeground,
+});
 
-export function OnboardingModal({ model, state }: { model: OnboardingModel; state: OpenState }) {
+export function OnboardingModal({
+  model,
+  state,
+}: {
+  model: OnboardingModel;
+  state: OpenState;
+}) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const step = state.steps[state.stepIndex];
@@ -66,7 +88,7 @@ export function OnboardingModal({ model, state }: { model: OnboardingModel; stat
   // and the sheet floats its close button.
   const compactHeader = useMemo(
     () => ({
-      title: t("onboarding.setup.title"),
+      title: localizeProductName(t("onboarding.setup.title")),
       leading: <PaseoLogo size={LOGO_SIZE} />,
       subtitle: (
         <Text style={styles.stepCounter}>
@@ -77,7 +99,7 @@ export function OnboardingModal({ model, state }: { model: OnboardingModel; stat
         </Text>
       ),
     }),
-    [state.stepIndex, state.steps.length, t],
+    [state.stepIndex, state.steps.length, t]
   );
 
   const actions = (
@@ -95,7 +117,11 @@ export function OnboardingModal({ model, state }: { model: OnboardingModel; stat
             {t("common.actions.back")}
           </Button>
         )}
-        <Button variant="default" onPress={primary.onPress} loading={primary.busy}>
+        <Button
+          variant="default"
+          onPress={primary.onPress}
+          loading={primary.busy}
+        >
           {primary.label}
         </Button>
       </View>
@@ -123,10 +149,14 @@ export function OnboardingModal({ model, state }: { model: OnboardingModel; stat
             <View style={styles.paneContent}>
               <View style={styles.stepHeader}>
                 <Text style={styles.stepTitle} accessibilityRole="header">
-                  {t(`onboarding.setup.steps.${step}.title`)}
+                  {localizeProductName(
+                    t(`onboarding.setup.steps.${step}.title`)
+                  )}
                 </Text>
                 <Text style={styles.stepDescription}>
-                  {t(`onboarding.setup.steps.${step}.description`)}
+                  {localizeProductName(
+                    t(`onboarding.setup.steps.${step}.description`)
+                  )}
                 </Text>
               </View>
               <OnboardingStepContent
@@ -170,19 +200,27 @@ function usePrimaryAction(input: {
     onApplyOrchestration,
   } = input;
   const { checkedCount, isAdding } = projectSuggestions;
-  const advanceLabel = isLast ? t("onboarding.setup.finish") : t("onboarding.setup.continue");
+  const advanceLabel = isLast
+    ? t("onboarding.setup.finish")
+    : t("onboarding.setup.continue");
   // Rows leave the list as they are added, so the count can reach zero while adding.
   if (step === "projects" && (isAdding || checkedCount > 0)) {
     return {
       label: isAdding
         ? t("onboarding.setup.steps.projects.suggestions.adding")
-        : t("onboarding.setup.steps.projects.suggestions.addSelected", { count: checkedCount }),
+        : t("onboarding.setup.steps.projects.suggestions.addSelected", {
+            count: checkedCount,
+          }),
       busy: isAdding,
       onPress: onAddSuggestions,
     };
   }
   if (step === "orchestration") {
-    return { label: advanceLabel, busy: orchestration.isApplying, onPress: onApplyOrchestration };
+    return {
+      label: advanceLabel,
+      busy: orchestration.isApplying,
+      onPress: onApplyOrchestration,
+    };
   }
   return { label: advanceLabel, busy: false, onPress: onAdvance };
 }
@@ -200,7 +238,7 @@ function StepRail({
       <View style={styles.railBrand}>
         <PaseoLogo size={LOGO_SIZE} />
         <Text style={styles.railTitle} numberOfLines={1}>
-          {t("onboarding.setup.title")}
+          {localizeProductName(t("onboarding.setup.title"))}
         </Text>
       </View>
       <View style={styles.railSteps}>
@@ -242,7 +280,7 @@ function StepRailItem({
       hovered && !current && styles.railItemHovered,
       current && styles.railItemCurrent,
     ],
-    [current],
+    [current]
   );
   return (
     <PressHighlight
@@ -255,12 +293,23 @@ function StepRailItem({
     >
       <View style={done || current ? styles.railBadgeActive : styles.railBadge}>
         {done ? (
-          <ThemedCheck size={12} strokeWidth={3} uniProps={accentForegroundMapping} />
+          <ThemedCheck
+            size={12}
+            strokeWidth={3}
+            uniProps={accentForegroundMapping}
+          />
         ) : (
-          <Text style={current ? styles.railBadgeTextActive : styles.railBadgeText}>{number}</Text>
+          <Text
+            style={current ? styles.railBadgeTextActive : styles.railBadgeText}
+          >
+            {number}
+          </Text>
         )}
       </View>
-      <Text style={current ? styles.railLabelCurrent : styles.railLabel} numberOfLines={1}>
+      <Text
+        style={current ? styles.railLabelCurrent : styles.railLabel}
+        numberOfLines={1}
+      >
         {label}
       </Text>
     </PressHighlight>

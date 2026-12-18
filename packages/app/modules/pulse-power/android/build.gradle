@@ -1,0 +1,18 @@
+apply plugin: 'com.android.library'
+
+group = 'dev.worlt.pulsepower'
+version = '0.1.0'
+
+def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useCoreDependencies()
+useDefaultAndroidSdkVersions()
+
+android {
+  namespace "dev.worlt.pulsepower"
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+}

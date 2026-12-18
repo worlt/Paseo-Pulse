@@ -2828,6 +2828,36 @@ export const en = {
       empty: "File panels appear here when a plugin adds one",
     },
     notifications: {
+      background: {
+        label: "Background connection",
+        smart: "Smart · {{minutes}} min",
+        tasks: "Phone task alerts",
+        tasksHint:
+          "Task alerts require this phone to receive host events. Background disconnection or power restrictions can miss alerts. Relay does not provide offline push.",
+        syncLabel: "Phone task sync",
+        syncStart: "Sync now",
+        syncStop: "Stop sync",
+        syncTitle: "Syncing phone task progress",
+        syncHint:
+          "Sync running tasks sent from this phone for up to 2 minutes of active time. Deep sleep and system power limits can pause network access. Sync retries after wake.",
+        syncEnded: "Sync ended. Computer tasks are unaffected.",
+        syncUnavailable:
+          "Could not start sync. Check running tasks, connection, notifications and battery saver.",
+        retryOpen: "Unable to open the notification. Check the host connection and retry.",
+        save: "Battery saver",
+        always: "Always on",
+        stopped: "Stopped",
+        smartHint:
+          "Stay connected during agent work and up to {{minutes}} min after work ends or waits for input.",
+        saveHint: "Disconnect when leaving the app. Reconnect on return.",
+        alwaysHint: "Try to stay connected even when idle. Uses more battery.",
+        stoppedHint:
+          "Background connections are off. Choose a mode to resume. Tasks continue on the computer.",
+        limit:
+          "Requires notifications. Low battery or power saving pauses connections. Android may delay alerts.",
+        stop: "Stop background",
+        failed: "Could not save. Try again.",
+      },
       title: "Notifications",
       enabled: {
         label: "Enable notifications",
@@ -3231,6 +3261,19 @@ export const en = {
       connectedHosts: "Connected hosts",
       offline: "Offline",
       versionDiffers: "Version differs from this device",
+      mobileUpdates: {
+        onOpen: "Check for official updates on open",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "Release channel",
         description: "Switch to Beta to get updates sooner and help shape them",

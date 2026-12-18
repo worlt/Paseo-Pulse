@@ -115,11 +115,16 @@ export function deliverAgentAttentionOsNotification(input: {
   };
   appState?: string;
   isActivelyVisible?: boolean;
+  suppressAgentAttention?: boolean;
   session: SessionState | undefined;
   attentionNotified: Map<string, number>;
   preferences: NotificationPreferences;
   sendNotification: OsNotificationSender;
 }): boolean {
+  // paseo-notify owns agent attention reminders on desktop and Pulse.
+  // Keep Paseo's built-in event from racing the plugin notification.
+  if (input.suppressAgentAttention) return false;
+
   const attentionFocusedAgentId = input.session?.focusedAgentId ?? null;
   const isActivelyVisible =
     input.isActivelyVisible ?? getIsAppActivelyVisible(input.appState ?? "active");

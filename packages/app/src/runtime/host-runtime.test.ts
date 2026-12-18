@@ -1,3 +1,4 @@
+import { effectiveMode } from "./pulse-background";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -41,6 +42,216 @@ import type { ReplicaRow, ReplicaRowSize, ReplicaRowStore } from "./replica-cach
 import { subscriptionFixture } from "./subscription-fixture";
 import { readDesktopManagedLocalCredential } from "@/desktop/daemon/local-credential";
 import type { HostConfirmationRequest } from "./host-confirmation";
+import {
+  bindLan,
+  checkPulseConnection,
+  confirmLan,
+  reconcileLan,
+  reconfirmLan,
+} from "./pulse-network";
+import { PulseBackground, PulseTimers } from "./pulse-background";
+
+const pulseBuild = vi.hoisted(() => ({
+  isPulseAndroid: false,
+  isProfileBuild: false,
+  isFdroidBuild: false,
+  isPulseBuild: false,
+}));
+vi.mock("@/constants/build-profile", () => pulseBuild);
+vi.mock("./pulse-network-native", () => ({
+  pulseNetwork: () => ({ networkFor: () => "wifi", prepare: () => true }),
+}));
+
+describe("Pulse LAN runtime", () => {
+  it("Pulse coalesces host deadlines, ignores early delivery and cancels stale retries after sleep", () => {
+    vi.useFakeTimers();
+    try {
+      const arm = vi.fn(() => true);
+      const timers = new PulseTimers(arm);
+      const retry = vi.fn();
+      let cancel = () => {};
+      const policy = new PulseBackground((activity) => {
+        if (activity === "suspended") cancel();
+      });
+      policy.update(true, "smartShort", true);
+      policy.update(false, "smartShort", false, timers.schedule);
+      cancel = timers.schedule(retry, 15000);
+      const other = vi.fn();
+      timers.schedule(other, 15000);
+      expect(arm).toHaveBeenCalledTimes(2);
+      timers.flush();
+      expect(other).not.toHaveBeenCalled();
+      vi.setSystemTime(Date.now() + 190000);
+      policy.update(false, "smartShort", false, timers.schedule);
+      timers.flush();
+      timers.flush();
+      expect(retry).not.toHaveBeenCalled();
+      expect(other).toHaveBeenCalledOnce();
+      const stop = timers.schedule(other, 20000);
+      stop();
+      expect(arm).toHaveBeenLastCalledWith(-1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Pulse falls back to JS when scheduling is unavailable", () => {
+    vi.useFakeTimers();
+    try {
+      const timers = new PulseTimers(() => false);
+      const callback = vi.fn();
+      timers.schedule(callback, 1000);
+      vi.advanceTimersByTime(1000);
+      expect(callback).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  afterEach(() => {
+    pulseBuild.isPulseAndroid = false;
+    reconcileLan([]);
+  });
+
+  const endpoint = "192.168.1.6:6767";
+  const connection = { type: "directTcp" as const, id: "direct:" + endpoint, endpoint };
+  it("Pulse confirms the original host in place and rejects replacement during the prompt", async () => {
+    pulseBuild.isPulseAndroid = true;
+    const host = makeHost({ connections: [connection] });
+    let hosts = [host];
+    expect(
+      await reconfirmLan(
+        host,
+        connection,
+        () => hosts,
+        async () => {
+          hosts = [{ ...host }];
+          return true;
+        },
+      ),
+    ).toBe(false);
+    expect(() => checkPulseConnection(connection, host.serverId)).toThrow();
+    hosts = [host];
+    expect(
+      await reconfirmLan(
+        host,
+        connection,
+        () => hosts,
+        async () => true,
+      ),
+    ).toBe(true);
+    expect(checkPulseConnection(connection, host.serverId)?.endpoint).toBe(endpoint);
+    expect(() => checkPulseConnection(connection, "other")).toThrow();
+  });
+  it.each([
+    ["smartShort", 1],
+    ["smart", 5],
+    ["smartLong", 15],
+  ] as const)("Pulse %s releases idle connections after %i minutes", (mode, minutes) => {
+    vi.useFakeTimers();
+    const apply = vi.fn();
+    const policy = new PulseBackground(apply);
+    try {
+      policy.update(true, mode, true);
+      policy.update(false, mode, false);
+      vi.advanceTimersByTime(minutes * 60000 - 1);
+      expect(apply).toHaveBeenLastCalledWith("background");
+      vi.advanceTimersByTime(1);
+      expect(apply).toHaveBeenLastCalledWith("suspended");
+      policy.update(false, "stopped", true);
+      expect(apply).toHaveBeenLastCalledWith("suspended");
+      policy.update(false, "always", false);
+      expect(apply).toHaveBeenLastCalledWith("background");
+    } finally {
+      policy.cancel();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes the active connection scheduler when its background timer changes", () => {
+    vi.useFakeTimers();
+    const apply = vi.fn();
+    const policy = new PulseBackground(apply);
+    const firstSchedule = vi.fn(() => () => undefined);
+    const nextSchedule = vi.fn(() => () => undefined);
+    try {
+      policy.update(true, "smart", true);
+      policy.update(false, "smart", false, firstSchedule);
+      policy.update(false, "smart", false, nextSchedule);
+      expect(apply).toHaveBeenLastCalledWith("background", nextSchedule);
+    } finally {
+      policy.cancel();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps unapproved profiles but never starts an automatic probe or manual switch", async () => {
+    pulseBuild.isPulseAndroid = true;
+    const host = makeHost({ connections: [connection] });
+    const dial = vi.fn(() => {
+      throw new Error("unexpected dial");
+    });
+    const controller = new HostRuntimeController({
+      host,
+      deps: { createClient: dial, connectToDaemon: dial, getClientId: async () => "test" },
+    });
+    await controller.start({ autoProbe: false });
+    await controller.runProbeCycleNow();
+    await controller.activateConnection({ connectionId: connection.id });
+    expect(controller.getSnapshot().lastError).toMatch(/TLS/);
+    expect(host.connections).toEqual([connection]);
+    expect(dial).not.toHaveBeenCalled();
+    await controller.stop();
+  });
+
+  it("allows an explicit probe and invalidates the binding when the host is removed", async () => {
+    pulseBuild.isPulseAndroid = true;
+    const attempts: string[] = [];
+    const store = createPairingStore({
+      serverIdForHost: () => "srv_test",
+      connectAttempts: attempts,
+    });
+    await expect(store.probeAndUpsertDirectConnection({ endpoint })).rejects.toThrow(/TLS/);
+    expect(attempts).toEqual([]);
+    const lanApproval = (await confirmLan(endpoint, async () => true))!;
+    await store.probeAndUpsertDirectConnection({ endpoint, lanApproval });
+    await waitForHostOnline(store, "srv_test");
+    expect(checkPulseConnection(connection, "srv_test")).toBe(lanApproval);
+    await store.removeHost("srv_test");
+    expect(() => checkPulseConnection(connection, "srv_test")).toThrow(/TLS/);
+  });
+
+  it("stops automatic reconnects on an identity mismatch", async () => {
+    pulseBuild.isPulseAndroid = true;
+    const host = makeHost({ connections: [connection] });
+    bindLan((await confirmLan(endpoint, async () => true))!, host.serverId);
+    const client = makeConnectedProbeClient(5);
+    const dial = vi.fn(async () => ({
+      client: client as unknown as DaemonClient,
+      serverId: host.serverId,
+      hostname: null,
+    }));
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        createClient: () => client as unknown as DaemonClient,
+        connectToDaemon: dial,
+        getClientId: async () => "client",
+      },
+    });
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    client.setConnectionState({
+      status: "disconnected",
+      reason: "Connection reached a different host",
+    });
+    await controller.runProbeCycleNow({ clearRefusals: true });
+    expect(client.reconnectEnabledChanges.at(-1)).toBe(false);
+    expect(controller.getSnapshot().client).toBeNull();
+    expect(dial).toHaveBeenCalledTimes(1);
+    expect(() => checkPulseConnection(connection, host.serverId)).toThrow(/TLS/);
+    await controller.stop();
+  });
+});
 
 it("requests the managed connection credential through desktop main without a web hint", async () => {
   const requests: string[] = [];
@@ -254,6 +465,12 @@ class FakeDaemonClient {
     }
     const result = await this.ping();
     return result.rttMs;
+  }
+
+  activities: string[] = [];
+  setConnectionActivity(activity: string) {
+    this.activities.push(activity);
+    if (activity === "suspended") this.setConnectionState({ status: "disconnected" });
   }
 
   setReconnectEnabled(enabled: boolean): void {
@@ -2834,7 +3051,14 @@ const storedWithUnreadableEntries = [
   { serverId: "srv_future", label: "future host", connections: [futureConnection] },
 ];
 
-async function bootWithRegistry(registry: string): Promise<{
+async function bootWithRegistry(
+  registry: string,
+  credentialStore?: {
+    get: (serverId: string) => Promise<string | null>;
+    set: (serverId: string, password: string) => Promise<void>;
+    remove: (serverId: string) => Promise<void>;
+  },
+): Promise<{
   store: HostRuntimeStore;
   storage: HostRuntimeStorage;
 }> {
@@ -2844,6 +3068,7 @@ async function bootWithRegistry(registry: string): Promise<{
   });
   const store = new HostRuntimeStore({
     storage,
+    ...(credentialStore ? { credentialStore } : {}),
     deps: {
       createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
       connectToDaemon: async ({ host }) => ({
@@ -2865,6 +3090,72 @@ async function readRegistry(storage: HostRuntimeStorage): Promise<unknown> {
 }
 
 describe("HostRuntimeStore", () => {
+  it("Pulse waits for the last task, bounds approval waits, and never wakes an idle host on late events", async () => {
+    vi.useFakeTimers();
+    const id = "pulse";
+    const host = makeHost({ serverId: id, connections: [relayPrimary] });
+    const other = makeHost({ serverId: "idle", connections: [relayPrimary] });
+    const clients: FakeDaemonClient[] = [];
+    const deps = makeDeps({ [relayPrimary.id]: 3 }, clients);
+    const store = new HostRuntimeStore({ deps, storage: createMemoryHostRuntimeStorage() });
+    try {
+      store.setPulseMode("smart");
+      store.syncHosts([host, other]);
+      await Promise.all([waitForHostOnline(store, id), waitForHostOnline(store, other.serverId)]);
+      const [a, b] = clients;
+      const running = (key: string): Agent => ({
+        ...replicaAgent(
+          makeFetchAgentsEntry({ id: key, cwd: "/mock", updatedAt: new Date().toISOString() })
+            .agent,
+          id,
+        ),
+        status: "running",
+      });
+      const set = (...items: Agent[]) =>
+        useSessionStore.getState().setAgents(id, new Map(items.map((item) => [item.id, item])));
+      const waiting = { ...running("a"), pendingPermissions: [agentPermission("request")] };
+      set(running("a"), running("b"));
+      store.setAppVisible(false);
+      expect(b.activities).toEqual(["suspended"]);
+      set(waiting, running("b"));
+      await vi.advanceTimersByTimeAsync(360000);
+      expect(a.activities).toEqual(["background"]);
+      set(waiting);
+      await vi.advanceTimersByTimeAsync(299999);
+      set(waiting);
+      expect(a.isConnected).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(a.isConnected).toBe(false);
+      set(running("late"));
+      await store.runProbeCycleNow();
+      store.ensureConnectedAll();
+      expect(clients).toHaveLength(2);
+      expect(a.ensureConnectedCalls).toBe(0);
+      store.setAppVisible(true);
+      expect(a.connectionVerifications).toBe(1);
+      expect(a.isConnected).toBe(true);
+      store.setPulseMode("always");
+      store.setAppVisible(false);
+      await vi.advanceTimersByTimeAsync(600000);
+      expect(b.isConnected).toBe(true);
+      store.setPulseMode("stopped");
+      expect(b.isConnected).toBe(false);
+      store.setAppVisible(true);
+      store.setAppVisible(false);
+      expect(a.isConnected).toBe(false);
+    } finally {
+      store.setPulseMode("stopped");
+      store.syncHosts([]);
+      vi.useRealTimers();
+    }
+  });
+
+  it("Pulse respects battery and notification restrictions even in always mode", () => {
+    expect(effectiveMode("always", true, true)).toBe("stopped");
+    expect(effectiveMode("always", false, false)).toBe("stopped");
+    expect(effectiveMode("smart", true, false)).toBe("smart");
+    expect(effectiveMode("save", true, false)).toBe("save");
+  });
   function gatewayRecoveryFixture() {
     const parent = new FakeDaemonClient();
     parent.connectedHosts = true;
@@ -2955,6 +3246,42 @@ describe("HostRuntimeStore", () => {
     });
     return { store, parent, parentReady, child, healthy, unrelated, attempts };
   }
+
+  it("Pulse keeps a routed task's gateway until the task finishes, then releases both", async () => {
+    useHostRuntimeClock();
+    const { store, parent, parentReady, child, unrelated } = gatewayRecoveryFixture();
+    try {
+      parentReady.resolve();
+      await store.boot();
+      await vi.advanceTimersByTimeAsync(2000);
+      const id = "srv_child";
+      const task = replicaAgent(
+        makeFetchAgentsEntry({ id: "task", cwd: "/mock", updatedAt: new Date().toISOString() })
+          .agent,
+        id,
+      );
+      store.setPulseMode("smart");
+      useSessionStore
+        .getState()
+        .setAgents(id, new Map([[task.id, { ...task, status: "running" }]]));
+      store.setAppVisible(false);
+      expect([child.isConnected, parent.isConnected, unrelated.isConnected]).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      useSessionStore.getState().setAgents(id, new Map());
+      await vi.advanceTimersByTimeAsync(300000);
+      expect([child.isConnected, parent.isConnected]).toEqual([false, false]);
+      store.setAppVisible(true);
+      store.setPulseMode("save");
+      store.setAppVisible(false);
+      expect(parent.isConnected).toBe(false);
+    } finally {
+      store.setPulseMode("stopped");
+      store.syncHosts([]);
+    }
+  });
 
   it("retries saved child routes immediately when their relay gateway first connects", async () => {
     useHostRuntimeClock();
@@ -3442,6 +3769,104 @@ describe("HostRuntimeStore", () => {
     const [written] = (await readRegistry(storage)) as Array<{ connections: unknown[] }>;
     expect(written?.connections[0]).not.toHaveProperty("password");
 
+    store.syncHosts([]);
+  });
+
+  it("migrates legacy host passwords into secure storage and removes them from the registry", async () => {
+    const saved = new Map<string, string>();
+    const credentials = {
+      get: async (serverId: string) => saved.get(serverId) ?? null,
+      set: async (serverId: string, password: string) => {
+        saved.set(serverId, password);
+      },
+      remove: async (serverId: string) => {
+        saved.delete(serverId);
+      },
+    };
+    const { store, storage } = await bootWithRegistry(
+      JSON.stringify([
+        { ...makeHost({ serverId: "srv_secure_migration" }), password: "old-secret" },
+      ]),
+      credentials,
+    );
+
+    expect(store.getHosts()[0]?.password).toBe("old-secret");
+    expect(saved.get("srv_secure_migration")).toBe("old-secret");
+    const [persisted] = (await readRegistry(storage)) as Array<Record<string, unknown>>;
+    expect(persisted).not.toHaveProperty("password");
+    store.syncHosts([]);
+  });
+
+  it("restores a saved password from secure storage for an existing host", async () => {
+    const credentials = {
+      get: async (serverId: string) =>
+        serverId === "srv_secure_restore" ? "keystore-secret" : null,
+      set: async () => undefined,
+      remove: async () => undefined,
+    };
+    const { store } = await bootWithRegistry(
+      JSON.stringify([makeHost({ serverId: "srv_secure_restore" })]),
+      credentials,
+    );
+
+    expect(store.getHosts()[0]?.password).toBe("keystore-secret");
+    store.syncHosts([]);
+  });
+
+  it("keeps a password in memory when secure migration fails and strips legacy persistence", async () => {
+    const credentials = {
+      get: async () => null,
+      set: async () => {
+        throw new Error("private storage failure 192.168.4.8");
+      },
+      remove: async () => undefined,
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { store, storage } = await bootWithRegistry(
+      JSON.stringify([{ ...makeHost({ serverId: "srv_memory_only" }), password: "old-secret" }]),
+      credentials,
+    );
+
+    expect(store.getHosts()[0]?.password).toBe("old-secret");
+    expect(JSON.stringify(await readRegistry(storage))).not.toContain("old-secret");
+    expect(warn).toHaveBeenCalledWith("[HostRuntime] Secure credential migration unavailable");
+    warn.mockRestore();
+    store.syncHosts([]);
+  });
+
+  it("does not restore a credential after secure storage is unavailable", async () => {
+    const credentials = {
+      get: async () => {
+        throw new Error("private keystore error");
+      },
+      set: async () => undefined,
+      remove: async () => undefined,
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { store } = await bootWithRegistry(
+      JSON.stringify([makeHost({ serverId: "srv_secure_unavailable" })]),
+      credentials,
+    );
+
+    expect(store.getHosts()[0]).not.toHaveProperty("password");
+    expect(warn).toHaveBeenCalledWith("[HostRuntime] Secure credential unavailable");
+    warn.mockRestore();
+    store.syncHosts([]);
+  });
+
+  it("does not copy an unreadable legacy registry to a fallback key on Pulse Android", async () => {
+    const credentials = {
+      get: async () => null,
+      set: async () => undefined,
+      remove: async () => undefined,
+    };
+    const { store, storage } = await bootWithRegistry(
+      '{"password":"legacy-secret","broken":true}',
+      credentials,
+    );
+
+    expect(await storage.getItem(REGISTRY_KEY)).toBeNull();
+    expect(await storage.getItem(`${REGISTRY_KEY}:unreadable`)).toBeNull();
     store.syncHosts([]);
   });
 
@@ -6435,6 +6860,7 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     });
 
     expect(config.clientId).toBe("cid_persisted_device");
+    expect(config.expectedServerId).toBe("srv_routed_target");
     expect(config.clientType).toBe("browser");
     expect(config.clientInfo).toEqual({
       appKind: "desktop",

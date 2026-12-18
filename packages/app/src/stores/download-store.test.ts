@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindLan, confirmLan, reconcileLan } from "@/runtime/pulse-network";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
 import {
@@ -14,6 +15,93 @@ import type {
 } from "@/types/host-connection";
 
 const FILE_BYTES = new TextEncoder().encode("relay download payload");
+const pulse = vi.hoisted(() => ({ isPulseAndroid: false }));
+const nativeFetch = vi.hoisted(() => vi.fn());
+vi.mock("expo/fetch", () => ({ fetch: nativeFetch }));
+vi.mock("@/constants/build-profile", () => pulse);
+vi.mock("@/runtime/pulse-network-native", () => ({
+  pulseNetwork: () => ({ networkFor: () => "wifi" }),
+}));
+
+describe("Pulse Android downloads", () => {
+  const lan = { type: "directTcp" as const, id: "lan", endpoint: "10.1.2.3:6767" };
+  beforeEach(() => {
+    pulse.isPulseAndroid = true;
+    nativeFetch.mockReset();
+  });
+  afterEach(() => {
+    pulse.isPulseAndroid = false;
+    reconcileLan([]);
+  });
+
+  it.each(["lan", null, "unknown"])(
+    "refuses an unapproved or missing active target %s before requesting a token",
+    async (activeConnectionId) => {
+      const token = createTokenRequest();
+      const reader = createFileReader(async () => ({
+        bytes: FILE_BYTES,
+        size: FILE_BYTES.byteLength,
+      }));
+      expect(
+        await startDownload({ profile: profileWith([lan]), activeConnectionId, token, reader }),
+      ).toMatchObject({ status: "error" });
+      expect(token.requested).toEqual([]);
+      expect(reader.requested).toEqual([]);
+      expect(nativeFetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the approved session without creating an HTTP token or following redirects", async () => {
+    bindLan((await confirmLan(lan.endpoint, async () => true))!, "srv_remote");
+    const token = createTokenRequest();
+    const saver = createFileSaver();
+    const input = { profile: profileWith([lan]), activeConnectionId: lan.id, token, saver };
+    expect(await startDownload(input)).toMatchObject({ status: "complete" });
+    const reader = createFileReader(async () => ({
+      bytes: FILE_BYTES,
+      size: MAX_SESSION_DOWNLOAD_BYTES + 1,
+    }));
+    expect(await startDownload({ ...input, reader })).toMatchObject({ status: "error" });
+    expect(saver.savedFiles).toHaveLength(1);
+    expect(token.requested).toEqual([]);
+    expect(nativeFetch).not.toHaveBeenCalled();
+  });
+
+  it("drops a late download token after the active connection changed", async () => {
+    let current = true;
+    const token = createTokenRequest();
+    const request = token.request;
+    token.request = async (path) => {
+      current = false;
+      return request(path);
+    };
+    const result = await startDownload({
+      profile: profileWith([{ ...lan, useTls: true }]),
+      activeConnectionId: lan.id,
+      token,
+      isCurrentConnection: () => current,
+    });
+    expect(token.requested).toHaveLength(1);
+    expect(result?.status).toBe("error");
+    expect(nativeFetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["http://other.invalid/", "https://other.invalid/"])(
+    "refuses TLS download redirect to %s",
+    async (location) => {
+      nativeFetch.mockResolvedValueOnce(Response.redirect(location));
+      const result = await startDownload({
+        profile: profileWith([{ ...lan, useTls: true }]),
+        activeConnectionId: lan.id,
+      });
+      expect(result?.status).toBe("error");
+      expect(nativeFetch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^https:/), {
+        redirect: "error",
+      });
+      expect(result?.message).not.toContain("token=");
+    },
+  );
+});
 const FILE_PATH = "reports/données été.bin";
 const FILE_NAME = "données été.bin";
 const MIME_TYPE = "application/octet-stream";
@@ -85,6 +173,7 @@ function createFileSaver() {
 }
 
 interface StartInput {
+  isCurrentConnection?: () => boolean;
   profile: HostProfile;
   activeConnectionId: string | null;
   token?: ReturnType<typeof createTokenRequest>;
@@ -106,6 +195,7 @@ async function startDownload(input: StartInput): Promise<Download | undefined> {
     path: FILE_PATH,
     daemonProfile: input.profile,
     activeConnectionId: input.activeConnectionId,
+    isCurrentConnection: input.isCurrentConnection ?? (() => true),
     requestFileDownloadToken: token.request,
     readFile: reader.read,
     saveFile: saver.save,

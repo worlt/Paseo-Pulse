@@ -33,6 +33,37 @@ async function flush() {
 }
 
 describe("notification open", () => {
+  it("keeps the newest local tap when a previous host lookup completes late", async () => {
+    const source = new FakeSource(null);
+    const opened: string[] = [];
+    let finish = () => {};
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const stop = createNotificationOpenRouter({
+      source,
+      async resolveLocalTap(id) {
+        if (id === "old") await slow;
+        if (id === "unknown") throw new Error("no access");
+        return { kind: "agent", serverId: id, agentId: "same" };
+      },
+      openAgent: ({ serverId }) => opened.push(serverId),
+      openTerminal: () => opened.push("wrong"),
+      openRoute: () => opened.push("wrong"),
+      whenReadyToNavigate: async () => {},
+    }).start();
+    source.tap({ id: "old", data: undefined });
+    await flush();
+    source.tap({ id: "new", data: undefined });
+    await flush();
+    finish();
+    await flush();
+    source.tap({ id: "unknown", data: launch.data });
+    await flush();
+    expect(opened).toEqual(["new"]);
+    expect(source.acknowledged).toEqual(["new", "unknown"]);
+    stop();
+  });
   it.each([
     [undefined, null],
     [null, null],

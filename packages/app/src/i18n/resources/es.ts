@@ -2817,6 +2817,36 @@ export const es: TranslationResources = {
       empty: "Los paneles de archivo aparecen aquí cuando un plugin añade uno",
     },
     notifications: {
+      background: {
+        label: "Conexión en segundo plano",
+        smart: "Inteligente · {{minutes}} min",
+        tasks: "Avisos de tareas del teléfono",
+        tasksHint:
+          "Las alertas requieren que el teléfono reciba eventos del host. La desconexión en segundo plano o el ahorro de energía puede impedirlas. Relay no ofrece notificaciones sin conexión.",
+        syncLabel: "Sincronización de tareas del móvil",
+        syncStart: "Sincronizar",
+        syncStop: "Detener sincronización",
+        syncTitle: "Sincronizando tareas del móvil",
+        syncHint:
+          "Sincroniza tareas iniciadas desde este móvil durante un máximo de 2 minutos de actividad. El reposo profundo y los límites de energía pueden pausar la red. Se reintenta al reactivarse.",
+        syncEnded: "Sincronización terminada. Las tareas del ordenador no cambian.",
+        syncUnavailable:
+          "No se pudo iniciar. Revisa tareas activas, conexión, avisos y ahorro de batería.",
+        retryOpen:
+          "No se pudo abrir la notificación. Comprueba la conexión con el host y vuelve a intentarlo.",
+        save: "Ahorro",
+        always: "Siempre",
+        stopped: "Detenida",
+        smartHint:
+          "Mantiene la conexión durante la tarea y hasta {{minutes}} min al terminar o esperar respuesta.",
+        saveHint: "Se desconecta al salir y se reconecta al volver.",
+        alwaysHint: "Intenta mantener la conexión incluso en reposo. Consume más batería.",
+        stoppedHint: "Elige otro modo para reanudar. Las tareas continúan en el equipo.",
+        limit:
+          "Requiere notificaciones. Se pausa con batería baja o en modo ahorro. Los avisos pueden tardar.",
+        stop: "Detener conexión",
+        failed: "No se pudo guardar. Vuelve a intentarlo.",
+      },
       title: "Notificaciones",
       enabled: {
         label: "Activar notificaciones",
@@ -3136,6 +3166,19 @@ export const es: TranslationResources = {
       connectedHosts: "Anfitriones conectados",
       offline: "Desconectado",
       versionDiffers: "La versión difiere de este dispositivo.",
+      mobileUpdates: {
+        onOpen: "Buscar actualizaciones oficiales al abrir",
+        official: "Official Paseo",
+        pulse: "Paseo Pulse",
+        checking: "Checking for updates...",
+        refresh: "Refresh",
+        notChecked: "Updates have not been checked yet.",
+        upToDate: "The official Android version is up to date.",
+        available: "Official version {{version}} is available. Pulse adaptation is still required.",
+        failed: "Couldn't check for updates. The app remains usable.",
+        pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        unknownVersion: "Unknown",
+      },
       releaseChannel: {
         label: "Canal de lanzamiento",
         description: "Cambie aBetapara recibir actualizaciones antes y ayudar a darles forma",
