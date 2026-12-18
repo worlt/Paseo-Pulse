@@ -35,7 +35,7 @@ For a more complete setup, pair it with [Paseo Notify](https://github.com/worlt/
 
 ### Status and use
 
-This repository describes the project and its source. It does not provide APK downloads or automatic updates. Read [current status and limitations](HANDOFF.md), [development rules](AGENTS.md), and [update notes](docs/updates.md). This project is intended for experienced Paseo users. Check compatibility and back up important data before installing a build.
+This page describes the project and its limitations. The public repository currently contains only this bilingual overview and the project icon. It does not include application source, APKs, or development records. This project is intended for experienced Paseo users to evaluate. Check compatibility and back up important data before installing a build.
 
 ### Important limitations
 
