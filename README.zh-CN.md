@@ -6,7 +6,8 @@
     <img alt="Android 10 及以上" src="https://img.shields.io/badge/Android-API%2029%2B-3DDC84?logo=android&logoColor=white" />
     <img alt="Android ARM64" src="https://img.shields.io/badge/ABI-arm64--v8a-007396" />
     <img alt="Paseo 核心版本 0.21.3" src="https://img.shields.io/badge/Paseo-core%200.21.3-4158D0" />
-    <img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache%202.0-blue?logo=apache" />
+    <img alt="Paseo Pulse AGPL-3.0-only" src="https://img.shields.io/badge/Pulse-AGPL--3.0--only-blue" />
+    <img alt="Paseo 上游 Apache-2.0" src="https://img.shields.io/badge/Upstream-Apache--2.0-4A90E2?logo=apache" />
     <img alt="最新发布版本" src="https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release" />
   </p>
   <p><a href="README.zh-CN.md">简体中文</a> · <a href="README.md">English</a></p>
@@ -93,6 +94,6 @@ APK 输出在 `paseo/packages/app/android/app/build/outputs/apk/release/` 下。
 
 ## 许可证
 
-Paseo Pulse 项目主体代码采用 **Apache License 2.0**。完整许可文本和版权声明位于 [`LICENSE`](LICENSE)。项目中包含的第三方库和其他组件仍遵循各自的许可证。重新分发构建产物前，请检查相应的许可证与声明文件。
+Paseo Pulse 发行版及 Pulse 专属贡献采用 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）**。许可全文见 [`LICENSE`](LICENSE)，许可范围及版权说明见[许可证说明](LICENSES/README.md)。本仓库包含 Paseo 上游代码，其原有 Apache-2.0 许可及版权声明保存在 [`LICENSES/PASEO-APACHE-2.0.txt`](LICENSES/PASEO-APACHE-2.0.txt)。第三方组件继续遵循各自许可证。
 
 Paseo Pulse 由社区独立维护，不是 Paseo 官方发布版本。
