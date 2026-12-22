@@ -1,5 +1,7 @@
+import { Image, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUnistyles } from "react-native-unistyles";
+import { isPulseBuild } from "@/constants/build-profile";
 import type { Theme } from "@/styles/theme";
 
 const foregroundColorMapping = (theme: Theme) => ({
@@ -15,6 +17,11 @@ export interface PaseoLockupProps {
   height?: number;
   color?: string;
 }
+
+// Crop the transparent padding from the approved 1024px Pulse foreground asset.
+const PULSE_FOREGROUND = require("../../../pulse/foreground.png");
+const PULSE_ART_SIZE = 548;
+const PULSE_ART_OFFSET = 238;
 
 // Canonical Paseo butterfly mark (redraw B), 700×700 viewBox with strokeWidth 50
 // (`assets/brand/marks/paseo-white.svg`).
@@ -45,6 +52,29 @@ function PaseoLogoMark({ size = 64, color }: PaseoLogoProps) {
   );
 }
 
+export function PulseLogoMark({ size = 64, color }: PaseoLogoProps) {
+  const scale = size / PULSE_ART_SIZE;
+  const canvasSize = scale * 1024;
+  const offset = -PULSE_ART_OFFSET * scale;
+
+  return (
+    <View style={{ width: size, height: size, overflow: "hidden" }}>
+      <Image
+        source={PULSE_FOREGROUND}
+        resizeMode="stretch"
+        style={{
+          position: "absolute",
+          left: offset,
+          top: offset,
+          width: canvasSize,
+          height: canvasSize,
+          tintColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
 function PaseoLockupMark({ height = 22, color }: PaseoLockupProps) {
   const strokeColor = color ?? "currentColor";
   const width = (PASEO_LOCKUP_WIDTH * height) / PASEO_LOCKUP_HEIGHT;
@@ -69,9 +99,17 @@ function PaseoLockupMark({ height = 22, color }: PaseoLockupProps) {
 
 const ThemedPaseoLogo = withUnistyles(PaseoLogoMark, foregroundColorMapping);
 
+const ThemedPulseLogo = withUnistyles(PulseLogoMark, foregroundColorMapping);
+
 const ThemedPaseoLockup = withUnistyles(PaseoLockupMark, foregroundColorMapping);
 
 export function PaseoLogo({ size = 64, color }: PaseoLogoProps) {
+  if (isPulseBuild) {
+    if (color !== undefined) {
+      return <PulseLogoMark size={size} color={color} />;
+    }
+    return <ThemedPulseLogo size={size} />;
+  }
   if (color !== undefined) {
     return <PaseoLogoMark size={size} color={color} />;
   }

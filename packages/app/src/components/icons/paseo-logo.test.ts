@@ -34,6 +34,7 @@ async function renderWebProbe(contents: string) {
     conditions: ["browser"],
     resolveExtensions: [".web.tsx", ".web.ts", ".web.js", ".tsx", ".ts", ".js", ".json"],
     alias: { "react-native": "react-native-web", "@": path.resolve(import.meta.dirname, "../..") },
+    loader: { ".png": "dataurl" },
     jsx: "automatic",
     define: { __DEV__: "true", "process.env.NODE_ENV": '"development"' },
   });
@@ -44,6 +45,20 @@ async function renderWebProbe(contents: string) {
 }
 
 describe("PaseoLogo", () => {
+  it("renders the approved Pulse foreground artwork in a compact mark-sized frame", async () => {
+    const result = await renderWebProbe(`
+      import React from "react";
+      import { renderToStaticMarkup } from "react-dom/server";
+      import { PulseLogoMark } from "./src/components/icons/paseo-logo";
+      console.log(renderToStaticMarkup(<PulseLogoMark size={32} color="#123456" />));
+    `);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("data:image/png;base64,");
+    expect(result.stdout).toContain("width:59.7956204379562px");
+    expect(result.stdout).toContain('flood-color="#123456"');
+  });
+
   it("renders the canonical single-line stroked butterfly mark and tracks theme foreground color", async () => {
     const result = await renderWebProbe(`
       import React from "react";
