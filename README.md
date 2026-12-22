@@ -84,10 +84,9 @@ If synchronization stops after Pulse is in the background, open the app and chec
 
 ## Build from source
 
-Pulse is maintained in this repository as an Android variant in the Paseo source checkout at `paseo/`. The published APK is built for ARM64. With Node.js/npm, the required Android SDK, and the Java version specified by the upstream checkout installed, a developer can generate and build the Pulse variant from PowerShell:
+Pulse is maintained in this repository as an Android variant in the Paseo source tree. The published APK is built for ARM64. With Node.js/npm, the required Android SDK, and the Java version specified by the upstream checkout installed, a developer can generate and build the Pulse variant from PowerShell:
 
 ```powershell
-cd paseo
 npm ci
 npm run build:app-deps
 cd packages/app
@@ -97,7 +96,7 @@ cd android
 .\gradlew assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
 ```
 
-The APK is written under `paseo/packages/app/android/app/build/outputs/apk/release/`. This is a source build for local testing. It does not contain the private signing key used for the published APK, so Android may refuse to install it over the published app. A compatible upgrade must use the same application ID and signing certificate, with a higher version code. The upstream `npm run build:apk:arm64` command builds Paseo's `production` variant (`sh.paseo`), not Pulse. See [Paseo Android build documentation](https://github.com/getpaseo/paseo/blob/main/docs/android.md) and review the current `pulse/` configuration before building.
+The APK is written under `packages/app/android/app/build/outputs/apk/release/`. This is a source build for local testing. It does not contain the private signing key used for the published APK, so Android may refuse to install it over the published app. A compatible upgrade must use the same application ID and signing certificate, with a higher version code. The upstream `npm run build:apk:arm64` command builds Paseo's `production` variant (`sh.paseo`), not Pulse. See [Paseo Android build documentation](https://github.com/getpaseo/paseo/blob/main/docs/android.md) and review the current `pulse/` configuration before building.
 
 ## License
 

@@ -84,10 +84,9 @@ Pulse 可以显示受支持的 Paseo 和插件事件通知。Android 请求通�
 
 ## 从源码构建
 
-本仓库在 `paseo/` 源码工作区中将 Pulse 作为 Android 变体维护。发布 APK 面向 ARM64。安装 Node.js/npm、上游工作区要求的 Android SDK 和 Java 版本后，可以在 PowerShell 中生成并构建 Pulse 变体：
+本仓库基于 Paseo 源码维护 Pulse Android 变体。发布 APK 面向 ARM64。安装 Node.js/npm、上游工作区要求的 Android SDK 和 Java 版本后，可以在 PowerShell 中生成并构建 Pulse 变体：
 
 ```powershell
-cd paseo
 npm ci
 npm run build:app-deps
 cd packages/app
@@ -97,7 +96,7 @@ cd android
 .\gradlew assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
 ```
 
-APK 输出在 `paseo/packages/app/android/app/build/outputs/apk/release/` 下。该源码构建用于本地测试，不包含正式发布 APK 使用的私有签名密钥，因此 Android 可能拒绝将它覆盖安装到公开发布版上。兼容覆盖升级必须使用相同应用包名和签名证书，并提高 version code。上游的 `npm run build:apk:arm64` 命令构建的是 Paseo `production` 变体（包名 `sh.paseo`），不是 Pulse。构建前请阅读 [Paseo Android 构建文档](https://github.com/getpaseo/paseo/blob/main/docs/android.md)，并核对当前 `pulse/` 配置。
+APK 输出在 `packages/app/android/app/build/outputs/apk/release/` 下。该源码构建用于本地测试，不包含正式发布 APK 使用的私有签名密钥，因此 Android 可能拒绝将它覆盖安装到公开发布版上。兼容覆盖升级必须使用相同应用包名和签名证书，并提高 version code。上游的 `npm run build:apk:arm64` 命令构建的是 Paseo `production` 变体（包名 `sh.paseo`），不是 Pulse。构建前请阅读 [Paseo Android 构建文档](https://github.com/getpaseo/paseo/blob/main/docs/android.md)，并核对当前 `pulse/` 配置。
 
 ## 许可证
 
