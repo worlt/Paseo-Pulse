@@ -1514,6 +1514,11 @@ const FOREGROUND_LIVENESS_TIMEOUT_MS = 5_000;
 // another suspension or a blocked JS thread, so its silence is no evidence either way.
 const SUSPENDED_WINDOW_SLACK_MS = 2_000;
 const LIVENESS_FAILURE_RECONNECT_THRESHOLD = 2;
+// The daemon closes an application socket that sent nothing for its 45s lease, checked every 10s
+// (packages/server/src/server/websocket/physical-socket.ts). Silence well past that, with room for
+// a late daemon check, means the socket is gone, so returning to the foreground reconnects at once
+// instead of waiting out two probe windows on it.
+const SILENT_PAST_DAEMON_LEASE_MS = 120_000;
 
 /** Default timeout for waiting for connection before sending queued messages */
 const DEFAULT_SEND_QUEUE_TIMEOUT_MS = DEFAULT_SESSION_RPC_TIMEOUT_MS;
@@ -1840,6 +1845,8 @@ export class DaemonClientCore {
   private connectionAttempt: ConnectionAttempt | null = null;
   private pendingGenericTransportErrorTimeout: ConnectionTimer | null = null;
   private reconnectAttempt = 0;
+  // Wall clock of the last frame handed to the transport. Suspension pauses timers, not this.
+  private lastOutboundAtWallMs = Number.NEGATIVE_INFINITY;
   private activity: "foreground" | "background" | "suspended" = "foreground";
   private traceConnectionAttempt = 0;
   private shouldReconnect = true;
@@ -2080,6 +2087,7 @@ export class DaemonClientCore {
       });
       this.traceConnectionAttempt += 1;
       this.transport = transport;
+      this.lastOutboundAtWallMs = Date.now();
       this.frameTransport = new FrameTransport({
         get supportsDrain() {
           return transport.supportsDrain;
@@ -2087,7 +2095,10 @@ export class DaemonClientCore {
         get frameBytes() {
           return transport.maxFrameBytes ?? 32 * 1024 * 1024;
         },
-        send: (frame) => transport.send(frame),
+        send: (frame) => {
+          this.lastOutboundAtWallMs = Date.now();
+          return transport.send(frame);
+        },
         onFailure: () => transport.close(4003, "Transport send failed"),
         onProtocolError: () => transport.close(4003, "Invalid frame transport"),
         deliver: (frame) => this.handleTransportMessage(frame),
@@ -2271,6 +2282,20 @@ export class DaemonClientCore {
     this.disposeTransport(1000, "Client closed");
     this.providerSnapshotUpdates.clear();
     this.clearWaiters(new Error("Daemon client closed"));
+    this.lastServerInfoMessage = null;
+    if (this.runtimeMetricsInterval) {
+      clearInterval(this.runtimeMetricsInterval);
+      this.runtimeMetricsInterval = null;
+      this.runtimeMetrics?.flush({ final: true });
+      this.runtimeMetrics = null;
+    }
+    // Transition out of "connected" synchronously when the transport is dropped, before
+    // async teardown yields, so listeners and heartbeats never observe a connected client
+    // with a null transport.
+    this.updateConnectionState(
+      { status: "disposed" },
+      { event: "DISPOSE", reason: "Client closed", reasonCode: "disposed" },
+    );
     await this.diffStreams.close();
     this.syncStores.clear();
     await this.owned.close();
@@ -2279,17 +2304,6 @@ export class DaemonClientCore {
     this.rejectPingProbe(new Error("Daemon client closed"));
     this.rejectPongWaiters(new Error("Daemon client closed"));
     this.terminalStreams.clearSlots();
-    this.lastServerInfoMessage = null;
-    if (this.runtimeMetricsInterval) {
-      clearInterval(this.runtimeMetricsInterval);
-      this.runtimeMetricsInterval = null;
-      this.runtimeMetrics?.flush({ final: true });
-      this.runtimeMetrics = null;
-    }
-    this.updateConnectionState(
-      { status: "disposed" },
-      { event: "DISPOSE", reason: "Client closed", reasonCode: "disposed" },
-    );
   }
 
   private lastRecoveryAt = Number.NEGATIVE_INFINITY;
@@ -3322,6 +3336,26 @@ export class DaemonClientCore {
    * probe they joined does not fail them.
    */
   private verifyConnectionOnForeground(): void {
+    // The daemon claims the lease on this connection's first ping, so a socket that never
+    // pinged has none to lose. A background wake keeps probing: nobody is waiting on it.
+    if (
+      this.activity === "foreground" &&
+      Number.isFinite(this.lastPingAt) &&
+      Date.now() - this.lastOutboundAtWallMs > SILENT_PAST_DAEMON_LEASE_MS
+    ) {
+      // Suspended past the daemon's lease: the socket is closed on the daemon side even if
+      // this end never saw the close. Probing it would only delay the reconnect.
+      const reason = "Socket lease expired while suspended";
+      this.lastErrorValue = reason;
+      this.disposeTransport(1001, reason);
+      this.scheduleReconnect({
+        reason,
+        event: "LEASE_EXPIRED",
+        reasonCode: "lease_expired",
+        immediate: true,
+      });
+      return;
+    }
     // A cycle already running keeps its deadline and its window count.
     if (this.pingProbe?.role === "foreground") return;
     if (this.pingProbe?.role === "heartbeat") {

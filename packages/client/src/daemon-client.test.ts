@@ -202,6 +202,36 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+test("transitions out of connected synchronously when close() starts", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+  expect(client.isConnected).toBe(true);
+
+  const closePromise = client.close();
+
+  expect(client.isConnected).toBe(false);
+  expect(client.getConnectionState()).toEqual({ status: "disposed" });
+
+  const observed: string[] = [];
+  client.subscribeConnectionStatus((state) => observed.push(state.status));
+  expect(observed).toEqual(["disposed"]);
+
+  await closePromise;
+});
+
 test("traces WebSocket frames, message types, and JSON parse duration", async () => {
   const mock = createMockTransport();
   const recorder = createTraceRecorder();
@@ -4245,6 +4275,33 @@ test("a dead socket after a second suspension mid-cycle still gets two fresh win
   await vi.advanceTimersByTimeAsync(5_000);
   expect(first.closesFromClient()).toEqual([{ code: 1001, reason: "Liveness check timed out" }]);
   expect(attempts()).toBe(2);
+});
+
+test("foreground reconnects at once after a suspension well past the daemon socket lease", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  const second = new FakeDaemon();
+  const { client, attempts } = connectThroughReplacements("suspended-past-lease", [first, second]);
+  const connection = client.connect();
+  first.openConnection();
+  await connection;
+  client.setConnectionActivity("background");
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(first.pingTimestamps()).toEqual(["10s"]);
+  // Ten minutes of deep sleep: the daemon dropped the socket, but its close never arrived.
+  await suspendFor(10 * 60_000);
+  first.daemonGoesSilent();
+  client.setConnectionActivity("foreground");
+  client.ensureConnected({ verify: true });
+  await vi.advanceTimersByTimeAsync(0);
+  // No probe windows on a socket that cannot still be open.
+  expect(first.pingTimestamps()).toEqual(["10s"]);
+  expect(first.closesFromClient()).toEqual([
+    { code: 1001, reason: "Socket lease expired while suspended" },
+  ]);
+  expect(attempts()).toBe(2);
+  second.openConnection();
+  expect(client.getConnectionState()).toEqual({ status: "connected" });
 });
 
 test("repeated foreground events share one cycle and do not restart its windows", async () => {
