@@ -1,5 +1,5 @@
 // Independent, monotonically increasing Android build number, including same-tag fixes.
-const versionCode = 16;
+const versionCode = 20;
 
 module.exports = {
   name: "Paseo Pulse",
