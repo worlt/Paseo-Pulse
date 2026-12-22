@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "productName": "Paseo Pulse",
+  "android": {
+    "launcherLabel": "Paseo Pulse",
+    "proposedApplicationId": "dev.worlt.paseopulse",
+    "forbiddenApplicationIds": ["sh.paseo", "sh.paseo.debug"],
+    "proposedUriScheme": "paseopulse",
+    "iconApproved": true,
+    "releaseCertificateSha256": "d3a175f3298d7332b768396228e75982782a6214a10c034494bad005c654fa2e",
+    "lastReleasedVersionCode": 20
+  },
+  "distribution": "github-releases",
+  "upstreamChannel": "stable-android",
+  "updateCheck": "app-open-or-manual",
+  "periodicChecks": false
+}

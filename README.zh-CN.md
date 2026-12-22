@@ -31,6 +31,9 @@ Paseo 的工作区和 Agent 由运行在电脑或服务器上的 Paseo daemon �
 - 时间线监听遇到可恢复错误时采用退避重试，改善后台恢复后的同步连续性。
 - 调整通知处理，减少重复提醒，同时保留相关任务通知。
 - 使用独立应用包名，因此可以与 Paseo 官方 Android 应用分别安装。两个应用不会自动共享私有应用数据。
+- 分别检查 Paseo 官方版本与 Pulse 更新。启用后会在打开应用时检查 Pulse，也可在设置中手动刷新。
+- 有 Pulse 新版时可在应用内下载 APK，之后由 Android 安装器请求用户确认。
+- 应用内共享标志入口已使用 Pulse 专属品牌图案。
 
 ## 运行要求
 
@@ -39,7 +42,7 @@ Paseo 的工作区和 Agent 由运行在电脑或服务器上的 Paseo daemon �
 - 一台正在运行 Paseo daemon 的电脑或服务器，并通过中继或网络连接可达。
 - 手机可以访问主机所需的网络。后台同步和提醒也受 Android 权限与省电策略影响。
 
-当前版本为 `0.21.3-pulse.16`，Android version code 为 `16`，应用包名为 `dev.worlt.paseopulse`。APK 和 SHA-256 校验值见[本次 Release](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.16)。
+当前版本为 `0.21.3-pulse.20`，Android version code 为 `20`，应用包名为 `dev.worlt.paseopulse`。APK 和 SHA-256 校验值见[本次 Release](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.20)。
 
 ## 安装与连接
 
@@ -51,6 +54,10 @@ Paseo 的工作区和 Agent 由运行在电脑或服务器上的 Paseo daemon �
 6. 在 Pulse 中打开已连接的主机，再进入所需工作区或会话。
 
 Paseo relay 是可选功能，需要在主机上启用。relay 配对和 Tailscale 直连的详细说明见 Paseo 的[连接指南](https://github.com/getpaseo/paseo/blob/main/public-docs/connectivity.md)。
+
+## 更新检查
+
+Pulse 分别检查 Paseo 官方版本和 Pulse 自身版本。启用 Pulse 打开时检查后，会在打开应用时查询；也可以在设置中手动刷新。发现 Pulse 新版后可在应用内下载 APK，随后由 Android 安装器请求用户确认。更新检查需要网络连接，不会按日定时运行，也不承诺在后台送达。
 
 ## 通知与后台运行
 

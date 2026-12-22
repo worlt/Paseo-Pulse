@@ -30,7 +30,10 @@ Paseo connects to a Paseo daemon running on a computer or server. The daemon hos
 - Android session-switching and message-subscription improvements.
 - Backoff retries when timeline observation encounters recoverable failures.
 - Notification handling that reduces duplicate alerts while preserving relevant task notifications.
-- A distinct Pulse package identity, so Pulse can be installed separately from the official Paseo Android app. Moving app data between the two apps is not implied.
+- A distinct Pulse package identity, so Pulse can be installed separately from the official Paseo Android app. The apps do not share private app data.
+- Separate checks for official Paseo updates and Pulse releases. Pulse checks on app open when enabled and can also be refreshed manually.
+- A confirmed in-app download flow for newer Pulse APKs. Android still requires the user to approve installation.
+- A Pulse-specific brand mark throughout the app, including shared in-app logo surfaces.
 
 ## Requirements
 
@@ -39,7 +42,7 @@ Paseo connects to a Paseo daemon running on a computer or server. The daemon hos
 - A running Paseo daemon on a computer or server, reachable through the relay or a network connection.
 - Network access between the phone and the daemon. Background synchronization and alerts also depend on Android permissions and power-management settings.
 
-The current release is `0.21.3-pulse.16` with Android version code `16`. Its application ID is `dev.worlt.paseopulse`. The release APK and its SHA-256 checksum are listed on the [release page](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.16).
+The current release is `0.21.3-pulse.20` with Android version code `20`. Its application ID is `dev.worlt.paseopulse`. The ARM64 APK and SHA-256 checksum are listed on the [v20 release page](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.20).
 
 ## Install and connect
 
@@ -51,6 +54,10 @@ The current release is `0.21.3-pulse.16` with Android version code `16`. Its app
 6. Open the host in Pulse and select a workspace or session.
 
 The Paseo relay is optional and must be enabled on the host. Paseo documents relay pairing and direct Tailscale connections in its [connectivity guide](https://github.com/getpaseo/paseo/blob/main/public-docs/connectivity.md).
+
+## Update checks
+
+Pulse checks for official Paseo releases and Pulse releases independently. When the Pulse app-open check is enabled, it runs when the app opens. You can also check manually from Settings. Available Pulse APKs can be downloaded from the app, then Android asks you to confirm installation. Update checks need network access and do not run on a daily timer or promise background delivery.
 
 ## Notifications and background behavior
 
