@@ -2844,7 +2844,12 @@ export const ko: TranslationResources = {
         stopped: "중지됨",
         smartHint: "작업 중과 작업 종료 또는 입력 대기 후 최대 {{minutes}}분간 연결합니다.",
         saveHint: "앱을 나가면 연결을 끊고 돌아오면 다시 연결합니다.",
-        alwaysHint: "유휴 상태에도 연결을 시도해 배터리 소모가 늘어납니다.",
+        alwaysHint:
+          "유휴 상태에도 연결을 유지합니다. 상시 알림이 표시되고 배터리 소모가 늘어납니다.",
+        keepAliveTitle: "Paseo Pulse가 연결을 유지하는 중",
+        keepAliveText:
+          "항상 연결 모드는 백그라운드에서 호스트 연결을 유지하며 배터리 소모가 늘어납니다.",
+        keepAliveStop: "항상 연결 중지",
         stoppedHint: "다른 모드를 선택하면 재개됩니다. 컴퓨터에서 작업은 계속됩니다.",
         limit:
           "알림 권한이 필요합니다. 배터리가 부족하거나 절전 중이면 연결이 중지되며 알림이 늦을 수 있습니다.",
@@ -3187,6 +3192,18 @@ export const ko: TranslationResources = {
         available: "Official version {{version}} is available. Pulse adaptation is still required.",
         failed: "Couldn't check for updates. The app remains usable.",
         pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        pulseAvailable: "Pulse version {{version}} is available.",
+        pulseUpToDate: "Paseo Pulse is up to date.",
+        pulseFailed: "Could not check for Pulse updates. The app remains usable.",
+        pulseNoRelease: "No stable Pulse release is available.",
+        pulseDownload: "Update",
+        pulseDownloading: "Downloading...",
+        pulsePromptTitle: "Paseo Pulse update available",
+        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
+        pulsePromptConfirm: "Update now",
+        pulsePromptLater: "Later",
+        pulsePromptSkip: "Do not remind for this version",
+        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

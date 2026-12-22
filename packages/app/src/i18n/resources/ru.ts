@@ -2829,7 +2829,11 @@ export const ru: TranslationResources = {
         smartHint:
           "Связь во время работы и до {{minutes}} мин после завершения или при ожидании ответа.",
         saveHint: "Отключение при выходе и подключение при возврате.",
-        alwaysHint: "Связь даже во время простоя. Расход заряда выше.",
+        alwaysHint:
+          "Связь даже во время простоя. Показывается постоянное уведомление, расход заряда выше.",
+        keepAliveTitle: "Paseo Pulse поддерживает связь",
+        keepAliveText: "Постоянный режим держит связь с хостом в фоне. Расход заряда выше.",
+        keepAliveStop: "Остановить постоянный режим",
         stoppedHint: "Выберите другой режим для возобновления. Работа на компьютере продолжается.",
         limit:
           "Нужны уведомления. При низком заряде или экономии энергии связь приостановлена. Возможны задержки.",
@@ -3169,6 +3173,18 @@ export const ru: TranslationResources = {
         available: "Official version {{version}} is available. Pulse adaptation is still required.",
         failed: "Couldn't check for updates. The app remains usable.",
         pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        pulseAvailable: "Pulse version {{version}} is available.",
+        pulseUpToDate: "Paseo Pulse is up to date.",
+        pulseFailed: "Could not check for Pulse updates. The app remains usable.",
+        pulseNoRelease: "No stable Pulse release is available.",
+        pulseDownload: "Update",
+        pulseDownloading: "Downloading...",
+        pulsePromptTitle: "Paseo Pulse update available",
+        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
+        pulsePromptConfirm: "Update now",
+        pulsePromptLater: "Later",
+        pulsePromptSkip: "Do not remind for this version",
+        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

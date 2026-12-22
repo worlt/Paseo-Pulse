@@ -2838,7 +2838,12 @@ export const fr: TranslationResources = {
         smartHint:
           "Reste connecté pendant la tâche et jusqu’à {{minutes}} min après la fin ou en attente de réponse.",
         saveHint: "Déconnexion à la sortie et reconnexion au retour.",
-        alwaysHint: "Tente de rester en ligne même au repos. Consomme plus de batterie.",
+        alwaysHint:
+          "Reste en ligne même au repos. Affiche une notification permanente et consomme plus de batterie.",
+        keepAliveTitle: "Paseo Pulse reste connecté",
+        keepAliveText:
+          "Le mode continu garde la connexion à l'hôte ouverte en arrière-plan. Consomme plus de batterie.",
+        keepAliveStop: "Arrêter le mode continu",
         stoppedHint:
           "Choisissez un autre mode pour reprendre. Les tâches continuent sur l’ordinateur.",
         limit:
@@ -3178,6 +3183,18 @@ export const fr: TranslationResources = {
         available: "Official version {{version}} is available. Pulse adaptation is still required.",
         failed: "Couldn't check for updates. The app remains usable.",
         pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        pulseAvailable: "Pulse version {{version}} is available.",
+        pulseUpToDate: "Paseo Pulse is up to date.",
+        pulseFailed: "Could not check for Pulse updates. The app remains usable.",
+        pulseNoRelease: "No stable Pulse release is available.",
+        pulseDownload: "Update",
+        pulseDownloading: "Downloading...",
+        pulsePromptTitle: "Paseo Pulse update available",
+        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
+        pulsePromptConfirm: "Update now",
+        pulsePromptLater: "Later",
+        pulsePromptSkip: "Do not remind for this version",
+        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

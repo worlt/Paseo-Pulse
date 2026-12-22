@@ -74,7 +74,12 @@ it("isolates Pulse from upstream links and services", () => {
   expect(config.android.sync).toBe(true);
   expect(config.android.backupExclusions).toBe(true);
   expect(config.android.permissions).toContain("android.permission.FOREGROUND_SERVICE_DATA_SYNC");
-  expect(config.android.permissions).not.toContain("android.permission.WAKE_LOCK");
+  // Always-on mode holds the heartbeat awake inside its foreground service.
+  expect(config.android.permissions).toContain(
+    "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
+  );
+  expect(config.android.permissions).toContain("android.permission.WAKE_LOCK");
+  expect(config.android.permissions).toContain("android.permission.REQUEST_INSTALL_PACKAGES");
   expect(config.eas).toBeUndefined();
   expect(config.owner).toBeUndefined();
   expect(config.version).toBe(
@@ -86,7 +91,7 @@ it("rejects a typo instead of generating a production app", () => {
   expect(() => readVariant("pusle")).toThrow(/APP_VARIANT/);
 }, 30_000);
 
-it("declares only one private, task-bound data sync service", () => {
+it("declares the private, task-bound sync and keep-alive services once", () => {
   const { addService } = require("./with-pulse-sync");
   const manifest: { application: Array<{ $?: Record<string, string> }> } = { application: [{}] };
   addService(manifest);
@@ -99,6 +104,14 @@ it("declares only one private, task-bound data sync service", () => {
           "android:exported": "false",
           "android:stopWithTask": "true",
           "android:foregroundServiceType": "dataSync",
+        },
+      },
+      {
+        $: {
+          "android:name": "dev.worlt.pulsepower.PulseKeepAliveService",
+          "android:exported": "false",
+          "android:stopWithTask": "true",
+          "android:foregroundServiceType": "remoteMessaging",
         },
       },
     ],

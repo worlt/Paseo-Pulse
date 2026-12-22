@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -11,6 +12,7 @@ import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import com.facebook.react.bridge.ReactContext
+import com.facebook.react.common.LifecycleState
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -70,9 +72,17 @@ class PulsePowerModule : Module() {
     lastLimited = null
   }
 
+  private fun stopKeepAlive() {
+    PulseKeepAliveService.onUserStop = null
+    val context = appContext.reactContext ?: return
+    if (PulseKeepAliveService.running) {
+      runCatching { context.stopService(Intent(context, PulseKeepAliveService::class.java)) }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("PulsePower")
-    Events("powerChanged", "resumeCheck", "syncState", "timerDue")
+    Events("powerChanged", "resumeCheck", "syncState", "timerDue", "keepAliveStopped")
     // A single replaceable callback. It never starts a service or wakes a sleeping CPU.
     Function("scheduleCheck") { delay: Double ->
       main.removeCallbacks(deadline)
@@ -105,6 +115,34 @@ class PulsePowerModule : Module() {
         }
       }
     }
+    // Idempotent. Android only lets a visible app start a foreground service, so the first start
+    // waits for the app to be open; later calls while it runs succeed anywhere.
+    Function("startKeepAlive") { title: String, text: String, stopLabel: String ->
+      val react = appContext.reactContext as? ReactContext
+      when {
+        PulseKeepAliveService.running -> true
+        react == null || react.lifecycleState != LifecycleState.RESUMED -> false
+        else -> {
+          PulseKeepAliveService.onUserStop = {
+            runCatching { sendEvent("keepAliveStopped", emptyMap<String, Any>()) }
+          }
+          val intent = Intent(react, PulseKeepAliveService::class.java)
+            .putExtra("title", title).putExtra("text", text).putExtra("stop", stopLabel)
+          try { react.startService(intent) != null } catch (_: RuntimeException) { false }
+        }
+      }
+    }
+    Function("stopKeepAlive") { stopKeepAlive() }
+    // Open an APK downloaded by expo-file-system. The FileProvider URI needs an explicit
+    // read grant or Android's package installer cannot access the cached file.
+    Function("installApk") { fileUri: String ->
+      val context = appContext.reactContext ?: error("PulsePower has no React context")
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(Uri.parse(fileUri), "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      context.startActivity(intent)
+    }
     OnActivityEntersBackground { main.post { owned?.service?.background() } }
     OnActivityEntersForeground { main.post { owned?.finish("ended") } }
     OnActivityDestroys { main.post { owned?.finish("ended") } }
@@ -127,6 +165,10 @@ class PulsePowerModule : Module() {
       }
     }
     OnStopObserving { stop() }
-    OnDestroy { stop() }
+    OnDestroy {
+      stop()
+      // A torn-down JS runtime cannot use the connection this service keeps alive.
+      stopKeepAlive()
+    }
   }
 }

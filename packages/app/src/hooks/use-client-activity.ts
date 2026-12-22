@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getIsElectron, isWeb, isNative } from "@/constants/platform";
@@ -34,10 +34,22 @@ export function useClientActivity({
   const onAppResumedRef = useRef(onAppResumed);
   onAppResumedRef.current = onAppResumed;
 
+  const clientRef = useRef(client);
+  useLayoutEffect(() => {
+    clientRef.current = client;
+  }, [client]);
+
   const trackerRef = useRef<ClientActivityTracker | null>(null);
   if (!trackerRef.current) {
     trackerRef.current = createClientActivityTracker({
-      client,
+      client: {
+        get isConnected() {
+          return clientRef.current.isConnected;
+        },
+        sendHeartbeat(payload) {
+          clientRef.current.sendHeartbeat(payload);
+        },
+      },
       deviceType: isWeb ? "web" : "mobile",
       initialFocusedAgentId: focusedAgentId,
       initialFocusedTerminalId: focusedTerminalId,

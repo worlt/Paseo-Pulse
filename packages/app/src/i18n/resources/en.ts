@@ -2850,7 +2850,12 @@ export const en = {
         smartHint:
           "Stay connected during agent work and up to {{minutes}} min after work ends or waits for input.",
         saveHint: "Disconnect when leaving the app. Reconnect on return.",
-        alwaysHint: "Try to stay connected even when idle. Uses more battery.",
+        alwaysHint:
+          "Stay connected even when idle. Shows an ongoing notification and uses more battery.",
+        keepAliveTitle: "Paseo Pulse is staying connected",
+        keepAliveText:
+          "Always on keeps the host connection open in the background. Uses more battery.",
+        keepAliveStop: "Stop always on",
         stoppedHint:
           "Background connections are off. Choose a mode to resume. Tasks continue on the computer.",
         limit:
@@ -3272,6 +3277,18 @@ export const en = {
         available: "Official version {{version}} is available. Pulse adaptation is still required.",
         failed: "Couldn't check for updates. The app remains usable.",
         pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        pulseAvailable: "Pulse version {{version}} is available.",
+        pulseUpToDate: "Paseo Pulse is up to date.",
+        pulseFailed: "Couldn't check for Pulse updates. The app remains usable.",
+        pulseNoRelease: "No stable Pulse release is available.",
+        pulseDownload: "Update",
+        pulseDownloading: "Downloading...",
+        pulsePromptTitle: "Paseo Pulse update available",
+        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
+        pulsePromptConfirm: "Update now",
+        pulsePromptLater: "Later",
+        pulsePromptSkip: "Don't remind for this version",
+        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

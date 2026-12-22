@@ -136,6 +136,7 @@ export interface AppSettings {
   notifications: NotificationPreferences;
   pulseBackground?: PulseMode;
   pulseCheckOnOpen?: boolean;
+  pulseSkippedUpdateBuild?: number;
   pulseTaskAlerts?: boolean;
 }
 
@@ -340,6 +341,7 @@ const StoredAppSettingsSchema = z
       )
       .catch(DEFAULT_CLIENT_SETTINGS.notifications),
     pulseCheckOnOpen: z.boolean().optional().catch(false),
+    pulseSkippedUpdateBuild: z.number().int().nonnegative().optional().catch(undefined),
     pulseTaskAlerts: z.boolean().optional().catch(false),
     pulseBackground: z
       .enum(["smartShort", "smart", "smartLong", "save", "always", "stopped"])

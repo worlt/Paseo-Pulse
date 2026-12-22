@@ -2840,7 +2840,12 @@ export const es: TranslationResources = {
         smartHint:
           "Mantiene la conexión durante la tarea y hasta {{minutes}} min al terminar o esperar respuesta.",
         saveHint: "Se desconecta al salir y se reconecta al volver.",
-        alwaysHint: "Intenta mantener la conexión incluso en reposo. Consume más batería.",
+        alwaysHint:
+          "Mantiene la conexión incluso en reposo. Muestra una notificación persistente y consume más batería.",
+        keepAliveTitle: "Paseo Pulse mantiene la conexión",
+        keepAliveText:
+          "El modo Siempre mantiene la conexión con el host en segundo plano. Consume más batería.",
+        keepAliveStop: "Detener modo Siempre",
         stoppedHint: "Elige otro modo para reanudar. Las tareas continúan en el equipo.",
         limit:
           "Requiere notificaciones. Se pausa con batería baja o en modo ahorro. Los avisos pueden tardar.",
@@ -3177,6 +3182,18 @@ export const es: TranslationResources = {
         available: "Official version {{version}} is available. Pulse adaptation is still required.",
         failed: "Couldn't check for updates. The app remains usable.",
         pulseLocalOnly: "Pulse is local-only. No Pulse installation channel is configured.",
+        pulseAvailable: "Pulse version {{version}} is available.",
+        pulseUpToDate: "Paseo Pulse is up to date.",
+        pulseFailed: "Could not check for Pulse updates. The app remains usable.",
+        pulseNoRelease: "No stable Pulse release is available.",
+        pulseDownload: "Update",
+        pulseDownloading: "Downloading...",
+        pulsePromptTitle: "Paseo Pulse update available",
+        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
+        pulsePromptConfirm: "Update now",
+        pulsePromptLater: "Later",
+        pulsePromptSkip: "Do not remind for this version",
+        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

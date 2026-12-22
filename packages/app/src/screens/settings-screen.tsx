@@ -164,7 +164,11 @@ import { isNative, isWeb } from "@/constants/platform";
 import { useOpenOnboarding } from "@/onboarding";
 import { builtinSidebarNavIcon } from "@/sidebar-nav";
 import { isPulseBuild } from "@/constants/build-profile";
-import { useMobileUpdateState, useRefreshMobileUpdates } from "@/updates/mobile-update-source";
+import {
+  confirmPulseUpdate,
+  useMobileUpdateState,
+  useRefreshMobileUpdates,
+} from "@/updates/mobile-update-source";
 
 // ---------------------------------------------------------------------------
 // View model
@@ -611,10 +615,18 @@ function MobileAppUpdateRow() {
   const isChecking = state.status === "checking";
   const official = state.result?.official;
   const pulse = state.result?.pulse;
+  const pulseRelease = pulse?.status === "available" ? pulse.latest : null;
+  const [isInstallingPulseUpdate, setIsInstallingPulseUpdate] = useState(false);
 
   const handleRefresh = useCallback(() => {
     void refresh();
   }, [refresh]);
+
+  const handlePulseUpdate = useCallback(() => {
+    if (!pulseRelease || isInstallingPulseUpdate) return;
+    setIsInstallingPulseUpdate(true);
+    void confirmPulseUpdate(t, pulseRelease).finally(() => setIsInstallingPulseUpdate(false));
+  }, [isInstallingPulseUpdate, pulseRelease, t]);
 
   return (
     <View style={settingsStyles.rowBorder}>
@@ -627,40 +639,57 @@ function MobileAppUpdateRow() {
           error={failed ? t("settings.notifications.background.failed") : undefined}
         />
       ) : null}
-      <SettingsRow
-        label={t("settings.about.mobileUpdates.official")}
-        hint={getMobileOfficialUpdateHint(t, state)}
-      >
-        <View style={styles.aboutUpdateActions}>
-          <Button
-            variant="outline"
-            onPress={handleRefresh}
-            disabled={isChecking}
-            testID="settings-mobile-update-refresh"
-          >
-            {isChecking
-              ? t("settings.about.mobileUpdates.checking")
-              : t("settings.about.mobileUpdates.refresh")}
-          </Button>
-          {official ? (
-            <Text style={styles.aboutValue}>{formatVersionWithPrefix(official.latestVersion)}</Text>
-          ) : null}
-        </View>
-      </SettingsRow>
       {isPulseBuild ? (
-        <View style={settingsStyles.rowBorder}>
-          <SettingsRow
-            label={t("settings.about.mobileUpdates.pulse")}
-            hint={t("settings.about.mobileUpdates.pulseLocalOnly")}
-          >
+        <SettingsRow
+          label={t("settings.about.mobileUpdates.pulse")}
+          hint={getMobilePulseUpdateHint(t, state)}
+        >
+          <View style={styles.aboutUpdateActions}>
+            {pulseRelease ? (
+              <Button
+                variant="default"
+                onPress={handlePulseUpdate}
+                disabled={isInstallingPulseUpdate}
+                testID="settings-pulse-update-download"
+              >
+                {isInstallingPulseUpdate
+                  ? t("settings.about.mobileUpdates.pulseDownloading")
+                  : t("settings.about.mobileUpdates.pulseDownload")}
+              </Button>
+            ) : null}
             <Text style={styles.aboutValue}>
               {pulse?.currentVersion
                 ? formatVersionWithPrefix(pulse.currentVersion)
                 : t("settings.about.mobileUpdates.unknownVersion")}
             </Text>
-          </SettingsRow>
-        </View>
+          </View>
+        </SettingsRow>
       ) : null}
+      <View style={isPulseBuild ? settingsStyles.rowBorder : undefined}>
+        <SettingsRow
+          // The Pulse brand post-processor would turn "Official Paseo" into "Official Paseo Pulse".
+          label={t("settings.about.mobileUpdates.official", { postProcess: [] })}
+          hint={getMobileOfficialUpdateHint(t, state)}
+        >
+          <View style={styles.aboutUpdateActions}>
+            <Button
+              variant="outline"
+              onPress={handleRefresh}
+              disabled={isChecking}
+              testID="settings-mobile-update-refresh"
+            >
+              {isChecking
+                ? t("settings.about.mobileUpdates.checking")
+                : t("settings.about.mobileUpdates.refresh")}
+            </Button>
+            {official ? (
+              <Text style={styles.aboutValue}>
+                {formatVersionWithPrefix(official.latestVersion)}
+              </Text>
+            ) : null}
+          </View>
+        </SettingsRow>
+      </View>
     </View>
   );
 }
@@ -669,15 +698,37 @@ function getMobileOfficialUpdateHint(
   t: TFunction,
   state: ReturnType<typeof useMobileUpdateState>,
 ): string {
+  const noBrand = { postProcess: [] };
   if (state.status === "checking") return t("settings.about.mobileUpdates.checking");
-  if (state.status === "error") return t("settings.about.mobileUpdates.failed");
-  if (!state.result) return t("settings.about.mobileUpdates.notChecked");
-  if (state.result.official.status === "available") {
+  const official = state.result?.official;
+  if (state.status === "error" || (state.result && !official)) {
+    return t("settings.about.mobileUpdates.failed");
+  }
+  if (!official) return t("settings.about.mobileUpdates.notChecked");
+  if (official.status === "available") {
     return t("settings.about.mobileUpdates.available", {
-      version: formatVersionWithPrefix(state.result.official.latestVersion),
+      ...noBrand,
+      version: formatVersionWithPrefix(official.latestVersion),
     });
   }
-  return t("settings.about.mobileUpdates.upToDate");
+  return t("settings.about.mobileUpdates.upToDate", noBrand);
+}
+
+function getMobilePulseUpdateHint(
+  t: TFunction,
+  state: ReturnType<typeof useMobileUpdateState>,
+): string {
+  if (state.status === "checking") return t("settings.about.mobileUpdates.checking");
+  const pulse = state.result?.pulse;
+  if (!pulse) return t("settings.about.mobileUpdates.notChecked");
+  if (pulse.status === "available" && pulse.latest) {
+    return t("settings.about.mobileUpdates.pulseAvailable", {
+      version: formatVersionWithPrefix(pulse.latest.version),
+    });
+  }
+  if (pulse.status === "current") return t("settings.about.mobileUpdates.pulseUpToDate");
+  if (pulse.status === "failed") return t("settings.about.mobileUpdates.pulseFailed");
+  return t("settings.about.mobileUpdates.pulseNoRelease");
 }
 
 function WhatsNewRow() {

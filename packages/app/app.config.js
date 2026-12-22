@@ -153,6 +153,9 @@ export default {
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
+            "android.permission.WAKE_LOCK",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
           ]
         : buildProfile.androidPermissions,
       package: variant.packageId,

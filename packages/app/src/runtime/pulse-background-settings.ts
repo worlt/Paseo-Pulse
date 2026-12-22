@@ -10,16 +10,24 @@ import { pulsePermission, subscribePulsePermission } from "@/push-notifications/
 import { getHostRuntimeStore } from "./host-runtime";
 import { effectiveMode, PulseTimers } from "./pulse-background";
 import { pulseNetwork } from "./pulse-network-native";
+import { useTranslation } from "react-i18next";
 
 interface Power extends SyncPower {
   limited(): boolean;
   scheduleCheck(delay: number): boolean;
+  // Absent from a native build that predates always-on keep-alive.
+  startKeepAlive?(title: string, text: string, stop: string): boolean;
+  stopKeepAlive?(): void;
   addListener(event: "syncState", listener: (event: SyncEvent) => void): { remove(): void };
   addListener(
-    event: "powerChanged" | "resumeCheck" | "timerDue",
+    event: "powerChanged" | "resumeCheck" | "timerDue" | "keepAliveStopped",
     listener: () => void,
   ): { remove(): void };
 }
+
+// Tapping Stop on the keep-alive notification lasts until the process ends.
+let keepAliveDeclined = false;
+let keepAlivePreference: string | undefined;
 
 if (isPulseAndroid)
   AppRegistry.registerHeadlessTask(
@@ -47,6 +55,7 @@ export function startPulseSync(title: string, stop: string) {
 }
 
 export function PulseBackgroundSettings() {
+  const { t } = useTranslation();
   const { settings, isLoading, error } = useAppSettings();
   const preference = settings.pulseBackground ?? "smart";
   const enabled = !isLoading && !error && settings.notifications.enabled;
@@ -65,6 +74,28 @@ export function PulseBackgroundSettings() {
     };
     const network = pulseNetwork()?.addListener("networkRestored", recover);
     let restricted = true;
+    let alwaysOn = false;
+    // Choosing a mode again in settings undoes a Stop tapped on the notification.
+    if (preference !== keepAlivePreference) keepAliveDeclined = false;
+    keepAlivePreference = preference;
+    // Android starts a foreground service only from a visible app, so a start that was refused
+    // while hidden is retried on the next return to the foreground.
+    const keepAlive = () => {
+      if (!power?.startKeepAlive) return;
+      if (!alwaysOn || keepAliveDeclined) {
+        power.stopKeepAlive?.();
+        return;
+      }
+      if (AppState.currentState !== "active") return;
+      power.startKeepAlive(
+        t("settings.notifications.background.keepAliveTitle"),
+        t("settings.notifications.background.keepAliveText"),
+        t("settings.notifications.background.keepAliveStop"),
+      );
+    };
+    const declined = power?.addListener("keepAliveStopped", () => {
+      keepAliveDeclined = true;
+    });
     const sync = power?.addListener("syncState", pulseSync.receive);
     const sessions = useSessionStore.subscribe(() => pulseSync.refresh());
     const hosts = store.subscribeAll(() => pulseSync.refresh());
@@ -90,6 +121,10 @@ export function PulseBackgroundSettings() {
         recover();
       restricted = mode === "stopped" || mode === "save";
       if (restricted) pulseSync.stop();
+      // Only the user's own choice of Always on shows the ongoing notification. The connection
+      // mode above is forced to "always" for notifications without holding the phone awake.
+      alwaysOn = preference === "always" && mode !== "stopped";
+      keepAlive();
     };
     const visibility = () => {
       const visible = AppState.currentState === "active";
@@ -135,6 +170,8 @@ export function PulseBackgroundSettings() {
       begin = undefined;
       store.setPulseMode("stopped");
       pulseSync.stop();
+      power?.stopKeepAlive?.();
+      declined?.remove();
       sessions();
       hosts();
       sync?.remove();
@@ -145,6 +182,6 @@ export function PulseBackgroundSettings() {
       due?.remove();
       resume?.remove();
     };
-  }, [enabled, preference, independent]);
+  }, [enabled, preference, independent, t]);
   return null;
 }
