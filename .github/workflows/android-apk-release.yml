@@ -5,6 +5,7 @@ on:
     tags:
       - "v*"
       - "android-v*"
+      - "!v*-pulse.*"
   workflow_dispatch:
     inputs:
       tag:
