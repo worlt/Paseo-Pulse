@@ -654,7 +654,7 @@ jobs:
         run: tar -xzf "${RUNNER_TEMP}/e2e-build-outputs/e2e-build-outputs.tar.gz"
 
       - name: Restore Metro transform cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/metro-cache
           key: metro-cache-web-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
