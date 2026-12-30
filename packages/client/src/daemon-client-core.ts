@@ -1507,6 +1507,8 @@ const LIVENESS_HEARTBEAT_INTERVAL_MS = 10_000;
 // Leave room for a 15s pong timeout within the existing 45s lease.
 const BACKGROUND_HEARTBEAT_INTERVAL_MS = 20_000;
 const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
+const MAX_CONTINUOUS_INBOUND_GAP_MS =
+  BACKGROUND_HEARTBEAT_INTERVAL_MS + LIVENESS_HEARTBEAT_TIMEOUT_MS;
 // Window of each check after the app returns to the foreground. A socket that silently died
 // while the app was suspended stays OPEN and accepts sends, so only inbound frames prove it.
 const FOREGROUND_LIVENESS_TIMEOUT_MS = 5_000;
@@ -1518,7 +1520,7 @@ const LIVENESS_FAILURE_RECONNECT_THRESHOLD = 2;
 // (packages/server/src/server/websocket/physical-socket.ts). Silence well past that, with room for
 // a late daemon check, means the socket is gone, so returning to the foreground reconnects at once
 // instead of waiting out two probe windows on it.
-const SILENT_PAST_DAEMON_LEASE_MS = 120_000;
+const SILENT_PAST_DAEMON_LEASE_MS = 60_000;
 
 /** Default timeout for waiting for connection before sending queued messages */
 const DEFAULT_SEND_QUEUE_TIMEOUT_MS = DEFAULT_SESSION_RPC_TIMEOUT_MS;
@@ -1845,8 +1847,11 @@ export class DaemonClientCore {
   private connectionAttempt: ConnectionAttempt | null = null;
   private pendingGenericTransportErrorTimeout: ConnectionTimer | null = null;
   private reconnectAttempt = 0;
-  // Wall clock of the last frame handed to the transport. Suspension pauses timers, not this.
-  private lastOutboundAtWallMs = Number.NEGATIVE_INFINITY;
+  // The daemon starts its lease on the first ping. An expired lease needs inbound
+  // evidence before we trust the transport again, even if a wake-up send succeeded.
+  private leaseActivityAtWallMs: number | null = null;
+  private lastInboundAt: number | null = null;
+  private continuousSince = Number.POSITIVE_INFINITY;
   private activity: "foreground" | "background" | "suspended" = "foreground";
   private traceConnectionAttempt = 0;
   private shouldReconnect = true;
@@ -2087,7 +2092,8 @@ export class DaemonClientCore {
       });
       this.traceConnectionAttempt += 1;
       this.transport = transport;
-      this.lastOutboundAtWallMs = Date.now();
+      this.leaseActivityAtWallMs = null;
+      this.lastInboundAt = null;
       this.frameTransport = new FrameTransport({
         get supportsDrain() {
           return transport.supportsDrain;
@@ -2096,7 +2102,10 @@ export class DaemonClientCore {
           return transport.maxFrameBytes ?? 32 * 1024 * 1024;
         },
         send: (frame) => {
-          this.lastOutboundAtWallMs = Date.now();
+          const now = Date.now();
+          if (this.leaseActivityAtWallMs !== null && !this.leaseExpired(now)) {
+            this.leaseActivityAtWallMs = now;
+          }
           return transport.send(frame);
         },
         onFailure: () => transport.close(4003, "Transport send failed"),
@@ -2307,16 +2316,30 @@ export class DaemonClientCore {
   }
 
   private lastRecoveryAt = Number.NEGATIVE_INFINITY;
+  private lastKeepAliveRetryAt = Number.NEGATIVE_INFINITY;
   private lastPingAt = Number.NEGATIVE_INFINITY;
 
-  private canAdvanceRetry() {
-    return (
-      this.connectionState.status === "disconnected" &&
-      (this.reconnectAttempt === 0 || (this.reconnectAttempt === 1 && !!this.reconnectTimeout))
-    );
+  private canAdvanceRetry(keepAlive?: boolean) {
+    if (this.connectionState.status !== "disconnected") return false;
+    if (this.reconnectAttempt === 0 || (this.reconnectAttempt === 1 && !!this.reconnectTimeout))
+      return true;
+    // Only the explicit always-on service can make a single attempt beyond
+    // normal backoff. Never reset the budget or replace a pending handshake.
+    if (
+      !keepAlive ||
+      !this.shouldReconnect ||
+      this.helloRejectionValue ||
+      this.config.reconnect?.enabled === false
+    )
+      return false;
+    const now = Date.now();
+    const elapsed = now - this.lastKeepAliveRetryAt;
+    if (elapsed >= 0 && elapsed < 60_000) return false;
+    this.lastKeepAliveRetryAt = now;
+    return true;
   }
 
-  private canRecoverNetwork(restored?: boolean, syncCheck?: boolean) {
+  private canRecoverNetwork(restored?: boolean, syncCheck?: boolean, keepAlive?: boolean) {
     // A sync tick only fills a gap left by a paused heartbeat. It must never
     // reset retry backoff or consume the next real network restoration signal.
     if (syncCheck) {
@@ -2331,7 +2354,7 @@ export class DaemonClientCore {
     // A restoration can pull the first scheduled retry forward once. It must
     // neither replace a handshake in flight nor renew an exhausted budget.
     if (restored && this.activity === "background" && this.connectionState.status !== "connected") {
-      if (!this.canAdvanceRetry()) return false;
+      if (!this.canAdvanceRetry(keepAlive)) return false;
     }
     if (restored && this.connectionState.status === "connected") {
       const now = Date.now();
@@ -2345,12 +2368,16 @@ export class DaemonClientCore {
     );
   }
 
-  ensureConnected(options?: {
-    verify?: boolean;
-    networkRestored?: boolean;
-    syncCheck?: boolean;
-  }): void {
-    if (!this.canRecoverNetwork(options?.networkRestored, options?.syncCheck)) return;
+  ensureConnected(
+    options: {
+      verify?: boolean;
+      networkRestored?: boolean;
+      syncCheck?: boolean;
+      keepAlive?: boolean;
+    } = {},
+  ): void {
+    if (!this.canRecoverNetwork(options.networkRestored, options.syncCheck, options.keepAlive))
+      return;
     if (this.connectionState.status === "disposed") {
       return;
     }
@@ -2358,13 +2385,13 @@ export class DaemonClientCore {
       this.shouldReconnect = true;
     }
     if (this.connectionState.status === "connected") {
-      if (options?.verify) this.verifyConnectionOnForeground();
+      if (options.verify) this.verifyConnectionOnForeground();
       return;
     }
-    if (options?.verify && this.activity === "foreground") this.reconnectAttempt = 0;
+    if (options.verify && this.activity === "foreground") this.reconnectAttempt = 0;
     if (this.connectionState.status === "connecting") {
       if (
-        options?.verify &&
+        options.verify &&
         this.config.reconnect?.enabled !== false &&
         this.connectionAttempt &&
         Date.now() - this.connectionAttempt.startedAt >= FOREGROUND_STALE_CONNECT_MS
@@ -2383,7 +2410,15 @@ export class DaemonClientCore {
     );
   }
 
+  private leaseExpired(now: number): boolean {
+    return (
+      this.leaseActivityAtWallMs !== null &&
+      now - this.leaseActivityAtWallMs > SILENT_PAST_DAEMON_LEASE_MS
+    );
+  }
+
   private recordTransportActivity(): void {
+    if (this.leaseActivityAtWallMs !== null) this.leaseActivityAtWallMs = Date.now();
     this.consecutiveLivenessFailures = 0;
     if (this.pingProbe) this.pingProbe.receivedActivity = true;
   }
@@ -2589,6 +2624,24 @@ export class DaemonClientCore {
 
   getLastLivenessRttMs(): number | null {
     return this.lastLivenessRttMs;
+  }
+
+  /** A wake-up pong alone cannot prove that this socket stayed live through sleep. */
+  hasContinuousLivenessSince(since: number): boolean {
+    const last = this.lastInboundAt;
+    if (!this.isConnected || last === null || last <= since || this.continuousSince > since)
+      return false;
+    const age = Date.now() - last;
+    return age >= 0 && age < MAX_CONTINUOUS_INBOUND_GAP_MS && !this.consecutiveLivenessFailures;
+  }
+
+  private noteInboundFrame(): void {
+    const now = Date.now();
+    const last = this.lastInboundAt;
+    if (last === null || now < last || now - last >= MAX_CONTINUOUS_INBOUND_GAP_MS) {
+      this.continuousSince = now;
+    }
+    this.lastInboundAt = now;
   }
 
   // ============================================================================
@@ -3275,6 +3328,7 @@ export class DaemonClientCore {
     };
     this.pingProbe = probe;
     this.lastPingAt = probe.startedAtWallMs;
+    this.leaseActivityAtWallMs ??= probe.startedAtWallMs;
 
     const rejectSend = (error: unknown) => {
       if (this.pingProbe !== probe) return;
@@ -3307,7 +3361,7 @@ export class DaemonClientCore {
     this.livenessHeartbeatTimer = null;
   }
 
-  private scheduleNextLivenessHeartbeat(): void {
+  private scheduleNextLivenessHeartbeat(probeStartedAt?: number): void {
     if (
       this.config.livenessHeartbeat === false ||
       this.connectionState.status !== "connected" ||
@@ -3315,6 +3369,9 @@ export class DaemonClientCore {
     ) {
       return;
     }
+    // A late or missing pong already consumed part of the background interval.
+    // Keep renewing the lease on cadence, still requiring two misses for teardown.
+    const elapsed = probeStartedAt === undefined ? 0 : Math.max(0, Date.now() - probeStartedAt);
     this.livenessHeartbeatTimer = new ConnectionTimer(
       () => {
         this.livenessHeartbeatTimer = null;
@@ -3322,7 +3379,7 @@ export class DaemonClientCore {
       },
       this.scheduleTimer === scheduleJsTimer
         ? LIVENESS_HEARTBEAT_INTERVAL_MS
-        : BACKGROUND_HEARTBEAT_INTERVAL_MS,
+        : Math.max(0, BACKGROUND_HEARTBEAT_INTERVAL_MS - elapsed),
       this.scheduleTimer,
     );
   }
@@ -3338,11 +3395,7 @@ export class DaemonClientCore {
   private verifyConnectionOnForeground(): void {
     // The daemon claims the lease on this connection's first ping, so a socket that never
     // pinged has none to lose. A background wake keeps probing: nobody is waiting on it.
-    if (
-      this.activity === "foreground" &&
-      Number.isFinite(this.lastPingAt) &&
-      Date.now() - this.lastOutboundAtWallMs > SILENT_PAST_DAEMON_LEASE_MS
-    ) {
+    if (this.activity === "foreground" && this.leaseExpired(Date.now())) {
       // Suspended past the daemon's lease: the socket is closed on the daemon side even if
       // this end never saw the close. Probing it would only delay the reconnect.
       const reason = "Socket lease expired while suspended";
@@ -3394,7 +3447,7 @@ export class DaemonClientCore {
           this.tickLivenessHeartbeat("foreground");
           return;
         }
-        this.scheduleNextLivenessHeartbeat();
+        this.scheduleNextLivenessHeartbeat(probe.startedAtWallMs);
         return;
       });
   }
@@ -8778,6 +8831,7 @@ export class DaemonClientCore {
       this.endTraceSection(validationTrace);
     }
     if (!parsed.success) {
+      this.lastInboundAt = null;
       this.traceInstant("paseo.ws.validation.failed");
       const responseIdentity = extractCorrelatedResponseIdentity(parsedJson);
       const envelopeType =
@@ -8798,6 +8852,8 @@ export class DaemonClientCore {
       return;
     }
 
+    if (parsed.skipped.length) this.lastInboundAt = null;
+    else this.noteInboundFrame();
     this.consecutiveLivenessFailures = 0;
     this.logSkippedElements(parsed.data, parsed.skipped);
 
@@ -9082,6 +9138,14 @@ export class DaemonClientCore {
     )
       return null;
     if (this.activity === "background") {
+      // One early retry for an established link on Pulse's native timer. A
+      // failed handshake still backs off and consumes the same bounded budget.
+      if (
+        this.reconnectAttempt === 0 &&
+        this.scheduleTimer !== scheduleJsTimer &&
+        this.leaseActivityAtWallMs !== null
+      )
+        return 2_000;
       return [15000, 30000, 60000, 120000][this.reconnectAttempt] ?? null;
     }
     const base = this.config.reconnect?.baseDelayMs ?? DEFAULT_RECONNECT_BASE_DELAY_MS;

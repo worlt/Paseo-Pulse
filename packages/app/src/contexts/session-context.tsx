@@ -49,6 +49,7 @@ import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts
 import type { AudioPlaybackSource } from "@/audio";
 import {
   selectAgentTimelineState,
+  selectAgentUnsettledTurn,
   toDaemonServerInfo,
   useSessionStore,
 } from "@/stores/session-store";
@@ -383,6 +384,13 @@ function SessionProviderInternal({
       });
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
+      keptLive: isPulseAndroid ? (since) => client.hasContinuousLivenessSince(since) : undefined,
+      warmResume: isPulseAndroid
+        ? (agentId) =>
+            selectAgentUnsettledTurn(useSessionStore.getState().sessions[serverId], agentId)
+              ? "streaming"
+              : "idle"
+        : undefined,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {
@@ -445,13 +453,17 @@ function SessionProviderInternal({
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
     sync.setActive(getIsAppVisible(appStateRef.current));
-    // An online client replacement leaves isConnected unchanged, so seed each new owner.
-    sync.setConnected(client.getConnectionState().status === "connected");
+    // React can batch a fast disconnect/reconnect into a single online render.
+    // Observe both edges so a new connection always verifies its own cursors.
+    const stopConnection = client.subscribeConnectionStatus((state) => {
+      sync.setConnected(state.status === "connected");
+    });
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
       sync.replaceOpenTabAgentIds(agentIds),
     );
 
     return () => {
+      stopConnection();
       stopObservingOpenChats();
       if (viewedTimelineSyncRef.current === sync) {
         viewedTimelineSyncRef.current = null;
@@ -460,10 +472,6 @@ function SessionProviderInternal({
       sync.dispose();
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
-
-  useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
 
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {

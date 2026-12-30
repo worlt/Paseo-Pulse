@@ -189,8 +189,10 @@ class TimelineWorld {
   constructor(
     private readonly observeMembership?: ViewedTimelineSyncPorts["observe"],
     private readonly checksFreshness = false,
+    private readonly warmResume?: ViewedTimelineSyncPorts["warmResume"],
   ) {}
   readonly errors: string[] = [];
+  liveSince?: number;
   readonly appliedCurrent: string[] = [];
   readonly releasedMemberships: string[][] = [];
   readonly cursors = new Map<string, { epoch: string; endSeq: number }>();
@@ -215,6 +217,8 @@ class TimelineWorld {
       await this.cacheGate?.promise;
     },
     canCheckFreshness: () => this.checksFreshness,
+    warmResume: (agentId) => this.warmResume?.(agentId),
+    keptLive: (since) => this.liveSince !== undefined && since >= this.liveSince,
     applyCurrentTimeline: (agentId) => {
       this.appliedCurrent.push(agentId);
     },
@@ -1638,6 +1642,193 @@ test("a slow cache read does not use up the delay for the daemon's answer", asyn
     expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
     world.sync.dispose();
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a warm return reuses recent confirmation only on the same subscription", async () => {
+  vi.useFakeTimers();
+  const world = new TimelineWorld(undefined, true, () => "idle");
+  const id = "agent-a";
+  try {
+    world.cursors.set(id, { epoch: "e", endSeq: 42 });
+    world.show("pane", [id]);
+    world.sync.setConnected(true);
+    (await world.nextMembership()).succeed({ [id]: "current" });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 2; i++) {
+      world.sync.setActive(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      world.sync.setActive(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+      world.expectNoPendingMembership();
+      world.expectNoPendingFetch();
+    }
+    world.sync.setActive(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    world.sync.setActive(true);
+    (await world.nextMembership()).succeed({ [id]: "current" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    world.sync.setConnected(false);
+    world.sync.setConnected(true);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("reattaching");
+    (await world.nextMembership()).succeed({ [id]: "behind" });
+    const page = await world.nextFetch(id);
+    expect(page.request).toMatchObject({ direction: "after", cursor: { epoch: "e", seq: 42 } });
+    page.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+  } finally {
+    world.sync.dispose();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["streaming", "idle"] as const)(
+  "ten minutes continuously subscribed to a %s chat needs no resume request",
+  async (mode) => {
+    vi.useFakeTimers();
+    const world = new TimelineWorld(undefined, true, () => mode);
+    const id = "agent-a";
+    try {
+      world.cursors.set(id, { epoch: "e", endSeq: 42 });
+      world.show("pane", [id]);
+      world.sync.setConnected(true);
+      (await world.nextMembership()).succeed({ [id]: "current" });
+      await vi.advanceTimersByTimeAsync(10_000);
+      world.liveSince = Date.now();
+      world.sync.setActive(false);
+      await vi.advanceTimersByTimeAsync(600_000);
+      if (mode === "streaming") world.cursors.set(id, { epoch: "e", endSeq: 46 });
+      world.sync.setActive(true);
+      await vi.advanceTimersByTimeAsync(0);
+      world.expectNoPendingFetch();
+      world.expectNoPendingMembership();
+      expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+
+      world.sync.setActive(false);
+      world.sync.setConnected(false);
+      world.sync.setConnected(true);
+      world.sync.setActive(true);
+      expect(world.sync.getAgentTimelineStatus(id)).toBe("reattaching");
+      (await world.nextMembership()).succeed({ [id]: "behind" });
+      const page = await world.nextFetch(id);
+      expect(page.request).toMatchObject({
+        direction: "after",
+        cursor: { epoch: "e", seq: mode === "streaming" ? 46 : 42 },
+      });
+      page.respond({ hasNewer: false });
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      world.sync.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a short return reuses contiguous background rows but a long absence still checks", async () => {
+  vi.useFakeTimers();
+  const world = new TimelineWorld(undefined, true, () => "streaming");
+  const id = "agent-a";
+  try {
+    world.cursors.set(id, { epoch: "e", endSeq: 42 });
+    world.show("pane", [id]);
+    world.sync.setConnected(true);
+    (await world.nextMembership()).succeed({ [id]: "current" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    world.sync.setActive(false);
+    await vi.advanceTimersByTimeAsync(18_000);
+    world.cursors.set(id, { epoch: "e", endSeq: 45 });
+    world.sync.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    world.expectNoPendingFetch();
+    world.expectNoPendingMembership();
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+
+    world.sync.setActive(false);
+    await vi.advanceTimersByTimeAsync(600_000);
+    world.cursors.set(id, { epoch: "e", endSeq: 49 });
+    world.sync.setActive(true);
+    const page = await world.nextFetch(id);
+    expect(page.request).toMatchObject({ direction: "after", cursor: { epoch: "e", seq: 49 } });
+    page.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+  } finally {
+    world.sync.dispose();
+    vi.useRealTimers();
+  }
+});
+
+test("a streaming warm return goes straight to one incremental read and shares it across resumes", async () => {
+  vi.useFakeTimers();
+  const world = new TimelineWorld(undefined, true, () => "streaming");
+  const id = "agent-a";
+  try {
+    world.cursors.set(id, { epoch: "e", endSeq: 42 });
+    world.show("pane", [id]);
+    world.sync.setConnected(true);
+    (await world.nextMembership()).succeed({ [id]: "current" });
+    await vi.advanceTimersByTimeAsync(0);
+    world.sync.setActive(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    world.sync.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    world.expectNoPendingMembership();
+    expect(world.pendingFetchCount).toBe(1);
+    const page = await world.nextFetch(id);
+    expect(page.request).toMatchObject({ direction: "after", cursor: { epoch: "e", seq: 42 } });
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("checking");
+    world.cursors.set(id, { epoch: "e", endSeq: 43 });
+    world.sync.setActive(false);
+    world.sync.setActive(true);
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("pending");
+    world.expectNoPendingFetch();
+    page.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+    vi.useRealTimers();
+  }
+});
+
+test("a dropped warm read cannot settle a reconnect or hide its gap", async () => {
+  vi.useFakeTimers();
+  const world = new TimelineWorld(undefined, true, () => "idle");
+  const id = "agent-a";
+  try {
+    world.cursors.set(id, { epoch: "e", endSeq: 42 });
+    world.show("pane", [id]);
+    world.sync.setConnected(true);
+    (await world.nextMembership()).succeed({ [id]: "current" });
+    await vi.advanceTimersByTimeAsync(0);
+    world.sync.setActive(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    world.sync.setActive(true);
+    (await world.nextMembership()).succeed({ [id]: "behind" });
+    const stale = await world.nextFetch(id);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("checking");
+    world.sync.setConnected(false);
+    world.sync.setConnected(true);
+    const check = await world.nextMembership();
+    stale.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("reattaching");
+    world.sync.recoverGap(id, { epoch: "e", endSeq: 42 });
+    check.succeed({ [id]: "current" });
+    const recovery = await world.nextFetch(id);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("pending");
+    recovery.respond({ hasNewer: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.sync.getAgentTimelineStatus(id)).toBe("ready");
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
     vi.useRealTimers();
   }
 });

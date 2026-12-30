@@ -87,6 +87,37 @@ it("isolates Pulse from upstream links and services", () => {
   );
 }, 30_000);
 
+it("bundles the Pulse Android client from this checkout even with shared node_modules", () => {
+  const output = execFileSync(
+    process.execPath,
+    [
+      "-e",
+      `
+      const config = require("./metro.config.cjs");
+      const context = {
+        originModulePath: require.resolve("./index.ts"),
+        resolveRequest: () => ({ type: "sourceFile", filePath: "shared-client" }),
+      };
+      const entries = ["@getpaseo/client", "@getpaseo/client/internal/daemon-client"].map(
+        name => config.resolver.resolveRequest(context, name, "android").filePath
+      );
+      entries.push(config.resolver.resolveRequest(context, "@getpaseo/client", "ios").filePath);
+      console.log(JSON.stringify(entries));
+    `,
+    ],
+    {
+      cwd: resolve(__dirname, ".."),
+      env: { ...process.env, APP_VARIANT: "pulse" },
+      encoding: "utf8",
+    },
+  );
+  expect(JSON.parse(output)).toEqual([
+    resolve(__dirname, "../../client/dist/index.js"),
+    resolve(__dirname, "../../client/dist/daemon-client.js"),
+    "shared-client",
+  ]);
+}, 30_000);
+
 it("rejects a typo instead of generating a production app", () => {
   expect(() => readVariant("pusle")).toThrow(/APP_VARIANT/);
 }, 30_000);

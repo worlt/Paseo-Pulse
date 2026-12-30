@@ -1,8 +1,15 @@
 const { getDefaultConfig } = require("expo/metro-config");
 const { resolve } = require("metro-resolver");
+const { createRequire } = require("node:module");
 const path = require("path");
 
 const projectRoot = __dirname;
+// Shared node_modules may link to a different checkout. Resolve the client's own
+// exports so Pulse uses the dist produced by this workspace's build:client.
+const pulseClient =
+  process.env.APP_VARIANT === "pulse"
+    ? createRequire(path.resolve(projectRoot, "../client/package.json"))
+    : null;
 const appNodeModulesRoot = path.resolve(projectRoot, "node_modules");
 const appSrcRoot = path.resolve(projectRoot, "src");
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
@@ -112,6 +119,13 @@ function resolveWithCustomWebOverlay(context, moduleName, platform) {
 }
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (
+    pulseClient &&
+    platform === "android" &&
+    (moduleName === "@getpaseo/client" || moduleName.startsWith("@getpaseo/client/"))
+  ) {
+    return { type: "sourceFile", filePath: pulseClient.resolve(moduleName) };
+  }
   if (
     isWatchdogBuild &&
     platform === "android" &&

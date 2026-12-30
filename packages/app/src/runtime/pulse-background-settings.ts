@@ -20,7 +20,7 @@ interface Power extends SyncPower {
   stopKeepAlive?(): void;
   addListener(event: "syncState", listener: (event: SyncEvent) => void): { remove(): void };
   addListener(
-    event: "powerChanged" | "resumeCheck" | "timerDue" | "keepAliveStopped",
+    event: "powerChanged" | "resumeCheck" | "timerDue" | "keepAliveStopped" | "keepAliveCheck",
     listener: () => void,
   ): { remove(): void };
 }
@@ -69,12 +69,12 @@ export function PulseBackgroundSettings() {
     let current = true;
     let revision = 0;
     let allowed = false;
-    const recover = () => {
-      if (current) store.recoverPulseNetwork();
-    };
-    const network = pulseNetwork()?.addListener("networkRestored", recover);
     let restricted = true;
     let alwaysOn = false;
+    const recover = () => {
+      if (current) store.recoverPulseNetwork(alwaysOn && !keepAliveDeclined ? "always" : "normal");
+    };
+    const network = pulseNetwork()?.addListener("networkRestored", recover);
     // Choosing a mode again in settings undoes a Stop tapped on the notification.
     if (preference !== keepAlivePreference) keepAliveDeclined = false;
     keepAlivePreference = preference;
@@ -95,6 +95,11 @@ export function PulseBackgroundSettings() {
     };
     const declined = power?.addListener("keepAliveStopped", () => {
       keepAliveDeclined = true;
+    });
+    const maintenance = power?.addListener("keepAliveCheck", () => {
+      if (current && alwaysOn && !keepAliveDeclined && AppState.currentState === "background") {
+        store.recoverPulseNetwork("maintenance");
+      }
     });
     const sync = power?.addListener("syncState", pulseSync.receive);
     const sessions = useSessionStore.subscribe(() => pulseSync.refresh());
@@ -172,6 +177,7 @@ export function PulseBackgroundSettings() {
       pulseSync.stop();
       power?.stopKeepAlive?.();
       declined?.remove();
+      maintenance?.remove();
       sessions();
       hosts();
       sync?.remove();

@@ -158,6 +158,17 @@ Opening, reconnecting, and returning from app background establish whether the c
 Switching between continuously subscribed open chats needs no fetch. Focus alone does not mutate
 timeline state; the response is compared with the local authoritative range first.
 
+Pulse Android drains queued stream rows on return. A visible chat can continue without a request
+when its acknowledged subscription and completed catch-up generation survived, its cursor stayed
+in the same epoch without moving backwards, and the transport kept receiving valid frames throughout
+the absence. A gap of 35 seconds or more breaks that evidence, even if a new pong arrives on wake.
+This uses transport activity alongside the continuous subscription, never the presence heartbeat alone.
+For a trip under 30 seconds, contiguous cursor progress also suffices. An existing confirmation
+less than five seconds old remains reusable. Repeated returns do not extend that confirmation.
+Without that evidence, an open turn reads after its cursor directly and an idle chat checks freshness.
+A disconnect ends reuse even if React batches both connection changes into one render. A pending
+page or gap keeps its place across another return.
+
 A chat with a cached cursor asks the daemon first. The `agent.timeline.set_subscription.request`
 that attaches the chat carries its `{ epoch, seq }`, and the response answers `current` or `behind`
 per chat. The daemon attaches before it compares, so an entry committed in between arrives live or
@@ -175,7 +186,8 @@ died without closing fails the foreground liveness probe and becomes a reconnect
 appears for a chat that is behind, until the fetch completes, and for an opened chat whose check or
 cursorless initial tail catch-up (such as a display-only cache) is still unanswered
 `FRESHNESS_CHECK_QUIET_MS` after the subscribe request was sent. That delay measures the daemon, so
-it starts at the request: on a cold start the cache read alone can take longer. Socket connectivity
+it starts at the request: on a cold start the cache read alone can take longer. Pulse Android
+also gives an incremental read on an uninterrupted subscription this quiet window. Socket connectivity
 alone cannot certify that the displayed conversation is current. The timeline owner publishes freshness; the view renders it without a toast timer or a
 separate resume workflow.
 
@@ -209,9 +221,10 @@ shows Updating messages for a conversation that cannot be out of date. Closing t
 obligation too, so a reopened chat starts from authoritative state instead of a stale optimistic
 one; disconnect and backgrounding keep it.
 
-Foregrounding probes a nominally connected session immediately. A healthy response preserves the
-socket; a failed three-second probe starts reconnecting without waiting for the background heartbeat
-or retry backoff. This cannot keep a mobile socket alive after the operating system suspends it.
+Foregrounding probes a nominally connected session immediately. Any incoming frame counts as
+progress, including chunks ahead of a delayed pong. Two silent five-second windows trigger
+reconnection without retry backoff. Once the daemon's socket lease is well past expiry, the client
+can reconnect immediately. A wake-up send alone cannot prove that the daemon still has that socket.
 
 - The same epoch and `window.maxSeq` is an exact display no-op. The app advances synchronization
   bookkeeping without replacing timeline arrays, preserving an upward-scrolled viewport.

@@ -1042,10 +1042,12 @@ export class HostRuntimeController {
     await this.runProbeCycleNow();
   }
 
-  recoverPulseNetwork() {
+  recoverPulseNetwork(mode: "normal" | "always" | "maintenance" = "normal") {
     if (!this.started || this.activity === "suspended" || this.snapshot.helloRejection) return;
+    if (mode === "maintenance" && this.activeClient?.getConnectionState().status !== "disconnected")
+      return;
     if (this.activeClient) {
-      const options = { verify: true, networkRestored: true };
+      const options = { verify: true, networkRestored: true, keepAlive: mode !== "normal" };
       this.activeClient.ensureConnected(options);
     } else if (this.activity === "foreground") void this.runProbeCycleNow();
   }
@@ -3470,10 +3472,10 @@ export class HostRuntimeStore {
     return earliestServerId;
   }
 
-  recoverPulseNetwork() {
+  recoverPulseNetwork(mode: "normal" | "always" | "maintenance" = "normal") {
     if (!this.pulseMode) return;
     this.refreshPulse();
-    for (const controller of this.controllers.values()) controller.recoverPulseNetwork();
+    for (const controller of this.controllers.values()) controller.recoverPulseNetwork(mode);
   }
 
   ensureConnectedAll(options?: { verify?: boolean }): void {

@@ -13,8 +13,8 @@ import android.os.Looper
 import android.os.PowerManager
 
 // Always-on mode. The daemon closes a socket that sends nothing for 45s, and a sleeping CPU pauses
-// the heartbeat. A foreground service keeps the process unfrozen and its network open in Doze; the
-// partial wake lock keeps the heartbeat timers running with the screen off. Started only from a
+// the heartbeat. A foreground service and partial wake lock help keep timers running when the
+// screen is off. Doze and vendor policies can still interrupt the network. Started only from a
 // visible activity, stopped with the task, never restarted by the system.
 class PulseKeepAliveService : Service() {
   private val handler = Handler(Looper.getMainLooper())
@@ -22,6 +22,7 @@ class PulseKeepAliveService : Service() {
   private val renew = object : Runnable {
     override fun run() {
       hold()
+      runCatching { onRenew?.invoke() }
       handler.postDelayed(this, RENEW_MS)
     }
   }
@@ -51,7 +52,8 @@ class PulseKeepAliveService : Service() {
     }
     running = true
     handler.removeCallbacks(renew)
-    renew.run()
+    hold()
+    handler.postDelayed(renew, RENEW_MS)
     return START_NOT_STICKY
   }
 
@@ -111,5 +113,6 @@ class PulseKeepAliveService : Service() {
       private set
     // Set by PulsePowerModule; called on the main thread when the user taps the stop action.
     @Volatile var onUserStop: (() -> Unit)? = null
+    @Volatile var onRenew: (() -> Unit)? = null
   }
 }

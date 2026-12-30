@@ -74,6 +74,7 @@ class PulsePowerModule : Module() {
 
   private fun stopKeepAlive() {
     PulseKeepAliveService.onUserStop = null
+    PulseKeepAliveService.onRenew = null
     val context = appContext.reactContext ?: return
     if (PulseKeepAliveService.running) {
       runCatching { context.stopService(Intent(context, PulseKeepAliveService::class.java)) }
@@ -82,7 +83,7 @@ class PulsePowerModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PulsePower")
-    Events("powerChanged", "resumeCheck", "syncState", "timerDue", "keepAliveStopped")
+    Events("powerChanged", "resumeCheck", "syncState", "timerDue", "keepAliveStopped", "keepAliveCheck")
     // A single replaceable callback. It never starts a service or wakes a sleeping CPU.
     Function("scheduleCheck") { delay: Double ->
       main.removeCallbacks(deadline)
@@ -125,6 +126,10 @@ class PulsePowerModule : Module() {
         else -> {
           PulseKeepAliveService.onUserStop = {
             runCatching { sendEvent("keepAliveStopped", emptyMap<String, Any>()) }
+          }
+          // Reuse the existing wake-lock renewal, without adding another alarm.
+          PulseKeepAliveService.onRenew = {
+            if (!limited(react)) sendEvent("keepAliveCheck", emptyMap<String, Any>())
           }
           val intent = Intent(react, PulseKeepAliveService::class.java)
             .putExtra("title", title).putExtra("text", text).putExtra("stop", stopLabel)

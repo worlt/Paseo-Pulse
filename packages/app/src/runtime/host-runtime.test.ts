@@ -3138,7 +3138,13 @@ describe("HostRuntimeStore", () => {
       store.setAppVisible(false);
       await vi.advanceTimersByTimeAsync(600000);
       expect(b.isConnected).toBe(true);
+      const connectedCalls = b.ensureConnectedCalls;
+      a.setConnectionState({ status: "disconnected", reason: "network lost" });
+      store.recoverPulseNetwork("maintenance");
+      expect(a.isConnected).toBe(true);
+      expect(b.ensureConnectedCalls).toBe(connectedCalls);
       store.setPulseMode("stopped");
+      store.recoverPulseNetwork("maintenance");
       expect(b.isConnected).toBe(false);
       store.setAppVisible(true);
       store.setAppVisible(false);

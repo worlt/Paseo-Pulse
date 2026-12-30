@@ -384,6 +384,8 @@ function applyAuthoritativeTimelineResponse(input: {
  * 107 ms, max 227 ms. A check slower than this is slow enough to say so on screen.
  */
 export const FRESHNESS_CHECK_QUIET_MS = 500;
+const RECENT_CONFIRMATION_MS = 5_000;
+const SHORT_BACKGROUND_MS = 30_000;
 
 export type TimelineFreshness = "current" | "behind";
 
@@ -422,6 +424,10 @@ export interface ViewedTimelineSyncPorts {
   replaceDemandedAgentIds(agentIds: string[]): void;
   /** Whether the daemon answers with each cursor's freshness in the subscribe response. */
   canCheckFreshness(): boolean;
+  /** Opt into reusing a continuously subscribed chat when the app returns. */
+  warmResume?(agentId: string): "streaming" | "idle" | undefined;
+  /** Valid inbound traffic on the same transport throughout the absence. */
+  keptLive?(since: number): boolean;
   observe(
     agentIds: string[],
     cursors?: Record<string, { epoch: string; seq: number }>,
@@ -640,6 +646,12 @@ export function createViewedTimelineOwner(input: {
   });
   return {
     ...sync,
+    setActive(active) {
+      // Android can defer animation frames and JS timers while hidden. Apply
+      // queued rows (including gap detection) before deciding what to fetch.
+      if (active && input.ports.keptLive) streamQueue.flush();
+      sync.setActive(active);
+    },
     replaceVisibleAgentIds(sourceId, agentIds) {
       sync.replaceVisibleAgentIds(sourceId, agentIds);
       releaseHiddenArchivedTimelines();
@@ -737,6 +749,8 @@ interface CatchUpRequest {
 interface CatchUpState {
   generation: number;
   status: CatchUpStatus;
+  confirmedAt?: number;
+  away?: { since: number; epoch: string; endSeq: number };
   request?: CatchUpRequest;
 }
 
@@ -813,10 +827,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       timer: ReturnType<typeof setTimeout> | null;
     }
   >();
-  // Opened chats without a cursor (for example, a display-only cache) cannot ask the daemon's
-  // freshness check, so they keep the same FRESHNESS_CHECK_QUIET_MS quiet window across their
-  // initial subscribe + tail catch-up before reporting "pending".
-  const openCatchUpQuiet = new Map<string, ReturnType<typeof setTimeout>>();
+  // Cursorless opens and incremental reads on a live subscription can finish
+  // within one round trip. Only show progress when the read is still outstanding.
+  const catchUpQuiet = new Map<string, ReturnType<typeof setTimeout>>();
   const listeners = new Set<() => void>();
   let active = true;
   let connected = false;
@@ -856,28 +869,28 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     for (const listener of listeners) listener();
   };
 
-  const startOpenCatchUpQuiet = (agentId: string) => {
-    if (openCatchUpQuiet.has(agentId)) return;
+  const startCatchUpQuiet = (agentId: string) => {
+    if (catchUpQuiet.has(agentId)) return;
     const timer = setTimeout(() => {
-      openCatchUpQuiet.delete(agentId);
+      catchUpQuiet.delete(agentId);
       notifyListeners();
     }, FRESHNESS_CHECK_QUIET_MS);
-    openCatchUpQuiet.set(agentId, timer);
+    catchUpQuiet.set(agentId, timer);
   };
 
-  const endOpenCatchUpQuiet = (agentId: string) => {
-    const timer = openCatchUpQuiet.get(agentId);
+  const endCatchUpQuiet = (agentId: string) => {
+    const timer = catchUpQuiet.get(agentId);
     if (!timer) return;
     clearTimeout(timer);
-    openCatchUpQuiet.delete(agentId);
+    catchUpQuiet.delete(agentId);
   };
 
-  const endAllOpenCatchUpQuiet = () => {
-    for (const agentId of openCatchUpQuiet.keys()) endOpenCatchUpQuiet(agentId);
+  const endAllCatchUpQuiet = () => {
+    for (const agentId of catchUpQuiet.keys()) endCatchUpQuiet(agentId);
   };
 
   const setVisibilityCatchUpReady = (agentId: string) => {
-    endOpenCatchUpQuiet(agentId);
+    endCatchUpQuiet(agentId);
     const wasPending = visibilityCatchUpPending.delete(agentId);
     const hadError = visibilityCatchUpErrors.delete(agentId);
     const wasRetrying = manualRetries.delete(agentId);
@@ -890,7 +903,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     const message = error instanceof Error ? error.message : String(error);
     let changed = false;
     for (const agentId of agentIds) {
-      endOpenCatchUpQuiet(agentId);
+      endCatchUpQuiet(agentId);
       ports.onCatchUpSettled(agentId);
       if (manualRetries.delete(agentId)) changed = true;
       if (visibilityCatchUpPending.delete(agentId)) changed = true;
@@ -943,6 +956,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     pendingCatchUps.delete(agentId);
   };
 
+  const recordCompletion = (agentId: string, generation: number) => {
+    catchUps.set(agentId, { generation, status: "complete", confirmedAt: Date.now() });
+  };
+
   const fetchUntilCurrent = async (
     agentId: string,
     generation: number,
@@ -958,7 +975,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         if (request.page.direction === "after" && fallbackToLatestTailOnOverflow) {
           await ports.fetchLatestTail(agentId);
           if (!ownsCatchUp(agentId, generation)) return;
-          catchUps.set(agentId, { generation, status: "complete" });
+          recordCompletion(agentId, generation);
           setVisibilityCatchUpReady(agentId);
           return;
         }
@@ -979,7 +996,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (page.hasNewer) {
         throw new Error(`Timeline page for ${agentId} hasNewer without an end cursor`);
       }
-      catchUps.set(agentId, { generation, status: "complete" });
+      recordCompletion(agentId, generation);
       if (!pendingCatchUps.has(agentId)) setVisibilityCatchUpReady(agentId);
     } catch (error) {
       if (catchUps.get(agentId)?.generation === generation) {
@@ -1136,7 +1153,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   const completeCurrentCatchUp = (agentId: string) => {
     const generation = (catchUpGenerations.get(agentId) ?? 0) + 1;
     catchUpGenerations.set(agentId, generation);
-    catchUps.set(agentId, { generation, status: "complete" });
+    recordCompletion(agentId, generation);
     ports.applyCurrentTimeline(agentId);
     setVisibilityCatchUpReady(agentId);
   };
@@ -1146,10 +1163,13 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     timelines: Record<string, TimelineFreshness> | undefined,
   ) => {
     for (const agentId of checked) {
+      const resumed = freshnessChecks.get(agentId)?.reason === "resume";
       endFreshnessCheck(agentId);
       // A gap found during the check still needs its fetch; "current" only speaks for the cursor.
       if (timelines?.[agentId] === "current" && !pendingCatchUps.has(agentId)) {
         completeCurrentCatchUp(agentId);
+      } else if (resumed && ports.warmResume?.(agentId) && !pendingCatchUps.has(agentId)) {
+        startCatchUpQuiet(agentId);
       }
     }
     if (checked.length > 0) notifyListeners();
@@ -1160,7 +1180,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
 
   const askDaemonAboutFreshness = (checked: string[]) => {
     for (const agentId of checked) {
-      endOpenCatchUpQuiet(agentId);
+      endCatchUpQuiet(agentId);
       startFreshnessCheck(agentId);
       startFreshnessCheckDelay(agentId);
     }
@@ -1168,7 +1188,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (checked.includes(agentId)) continue;
       const shouldKeepOpenQuiet = check.reason === "open" && check.quiet;
       endFreshnessCheck(agentId);
-      if (shouldKeepOpenQuiet) startOpenCatchUpQuiet(agentId);
+      if (shouldKeepOpenQuiet) startCatchUpQuiet(agentId);
     }
   };
 
@@ -1255,7 +1275,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (!nextDesired.includes(agentId)) {
         cancelCatchUp(agentId);
         endFreshnessCheck(agentId);
-        endOpenCatchUpQuiet(agentId);
+        endCatchUpQuiet(agentId);
         visibilityCatchUpPending.delete(agentId);
         visibilityCatchUpErrors.delete(agentId);
         manualRetries.delete(agentId);
@@ -1288,10 +1308,68 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (check.reason === "reconnect") return "reattaching";
       return check.quiet ? "checking" : "pending";
     }
-    if (openCatchUpQuiet.has(agentId)) return "checking";
+    if (catchUpQuiet.has(agentId)) return "checking";
     if (!ports.canCheckFreshness()) return "pending";
     if (!connected) return "reattaching";
     return isDesired(agentId) ? "pending" : "checking";
+  };
+
+  const rememberBackgroundCursor = (agentId: string) => {
+    const current = catchUps.get(agentId);
+    if (!ports.warmResume || current?.status !== "complete" || !canCatchUp(agentId)) return;
+    const cursor = ports.readCursor(agentId);
+    // The catch-up generation owns this snapshot. A gap, disconnect, or closed
+    // tab replaces that generation and cannot inherit the fast path.
+    current.away = cursor
+      ? { since: Date.now(), epoch: cursor.epoch, endSeq: cursor.endSeq }
+      : undefined;
+  };
+
+  const canReuseSubscription = (
+    current: CatchUpState,
+    cursor: { epoch: string; endSeq: number },
+  ) => {
+    const away = current.away;
+    const now = Date.now();
+    if (away) {
+      if (away.epoch !== cursor.epoch || cursor.endSeq < away.endSeq || now < away.since)
+        return false;
+      if (now - away.since < SHORT_BACKGROUND_MS && cursor.endSeq > away.endSeq) return true;
+      if (ports.keptLive?.(away.since)) return true;
+    }
+    const age = now - (current.confirmedAt ?? Number.NEGATIVE_INFINITY);
+    return age >= 0 && age < RECENT_CONFIRMATION_MS;
+  };
+
+  const resumeChat = (agentId: string, canCheck: boolean) => {
+    if (visibilityCatchUpErrors.has(agentId)) {
+      retryFailedCatchUp(agentId);
+      return;
+    }
+    const current = catchUps.get(agentId);
+    // A second resume must not displace a queued gap or restart an active page
+    // just because live rows advanced the cursor.
+    if (
+      current?.status === "running" ||
+      pendingCatchUps.has(agentId) ||
+      freshnessChecks.has(agentId)
+    ) {
+      return;
+    }
+    const cursor = current?.status === "complete" ? ports.readCursor(agentId) : undefined;
+    const warm = cursor && canCatchUp(agentId) ? ports.warmResume?.(agentId) : undefined;
+    if (warm && current && cursor && canReuseSubscription(current, cursor)) return;
+    markCatchUpOwed(agentId);
+    // A running turn often advances while the daemon compares cursors.
+    // Its existing subscription already covers the incremental read.
+    if (canCheck && cursor && warm !== "streaming") {
+      catchUps.delete(agentId);
+      startFreshnessCheck(agentId, "resume");
+      freshnessCheckOwed = true;
+      return;
+    }
+    if (warm) startCatchUpQuiet(agentId);
+    startCatchUp(agentId, { supersede: true });
   };
 
   const publishVisibleMembership = () => {
@@ -1357,29 +1435,12 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       active = nextActive;
       publishVisibleMembership();
       if (!active) {
+        for (const agentId of visibleAgentIds()) rememberBackgroundCursor(agentId);
         startAcknowledgedCatchUps();
         return;
       }
       const canCheck = connected && ports.canCheckFreshness();
-      for (const agentId of visibleAgentIds()) {
-        if (visibilityCatchUpErrors.has(agentId)) {
-          retryFailedCatchUp(agentId);
-          continue;
-        }
-        markCatchUpOwed(agentId);
-        if (
-          canCheck &&
-          catchUps.get(agentId)?.status === "complete" &&
-          !pendingCatchUps.has(agentId) &&
-          ports.readCursor(agentId)
-        ) {
-          catchUps.delete(agentId);
-          startFreshnessCheck(agentId, "resume");
-          freshnessCheckOwed = true;
-          continue;
-        }
-        startCatchUp(agentId, { supersede: true });
-      }
+      for (const agentId of visibleAgentIds()) resumeChat(agentId, canCheck);
       if (freshnessCheckOwed) {
         membershipGeneration += 1;
         void reconcileMembership();
@@ -1397,7 +1458,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         membershipGeneration += 1;
         freshnessCheckOwed = false;
         endAllFreshnessChecks();
-        endAllOpenCatchUpQuiet();
+        endAllCatchUpQuiet();
         for (const agentId of desired) cancelCatchUp(agentId);
         return;
       }
@@ -1438,7 +1499,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       visibilityCatchUpErrors.clear();
       manualRetries.clear();
       endAllFreshnessChecks();
-      endAllOpenCatchUpQuiet();
+      endAllCatchUpQuiet();
       notifyListeners();
       listeners.clear();
     },

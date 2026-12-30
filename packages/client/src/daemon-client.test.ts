@@ -1938,6 +1938,46 @@ test("Pulse restoration bursts cannot spend a fresh retry budget after each fail
   expect(opened).toBe(6);
 });
 
+test("Pulse always-on can recover after a long outage without restarting the retry loop", async () => {
+  useHeartbeatClock();
+  const sockets = Array.from({ length: 9 }, () => createMockTransport());
+  let opened = 0;
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "pulse-always",
+    transportFactory: () => sockets[opened++].transport,
+  });
+  clients.push(client);
+  const ready = client.connect();
+  sockets[0].triggerOpen();
+  await ready;
+  client.setConnectionActivity("background");
+  const fail = () => sockets[opened - 1].triggerClose({ code: 1001, reason: "offline" });
+  const restore = () =>
+    client.ensureConnected({ verify: true, networkRestored: true, keepAlive: true });
+  for (const wait of [15, 30, 60, 120]) {
+    fail();
+    await vi.advanceTimersByTimeAsync(wait * 1000);
+  }
+  fail();
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(opened).toBe(5);
+  restore();
+  restore();
+  expect(opened).toBe(6);
+  fail();
+  restore();
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(opened).toBe(6);
+  restore();
+  expect(opened).toBe(7);
+  sockets[6].triggerOpen();
+  expect(client.isConnected).toBe(true);
+  client.setConnectionActivity("suspended");
+  restore();
+  expect(opened).toBe(7);
+});
+
 test("Pulse background slows a pending retry, caps offline work and resumes only on foreground", async () => {
   useHeartbeatClock();
   try {
@@ -4117,6 +4157,71 @@ test("Pulse shares one healthy background cadence and retires stale native callb
   expect(daemon.pingTimestamps()).toHaveLength(5);
 });
 
+test("Pulse counts slow background replies inside the heartbeat interval", async () => {
+  useHeartbeatClock();
+  const daemon = new FakeDaemon();
+  daemon.daemonAnswersPingsAfter("14s");
+  const { client } = connectThroughReplacements("slow-background", [daemon]);
+  const ready = client.connect();
+  daemon.openConnection();
+  await ready;
+  client.setConnectionActivity("background", (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  });
+  await vi.advanceTimersByTimeAsync(50_000);
+  expect(daemon.pingTimestamps()).toEqual(["10s", "30s", "50s"]);
+  expect(daemon.closesFromClient()).toEqual([]);
+});
+
+test("Pulse distinguishes ten minutes of live background traffic from a late wake pong", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  const { client, attempts } = connectThroughReplacements("pulse-continuity", [first]);
+  const ready = client.connect();
+  first.openConnection();
+  await ready;
+  client.setConnectionActivity("background", (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  });
+  const since = Date.now();
+  expect(client.hasContinuousLivenessSince(since)).toBe(false);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(attempts()).toBe(1);
+  expect(first.pingTimestamps()).toHaveLength(30);
+  expect(client.hasContinuousLivenessSince(since)).toBe(true);
+  await suspendFor(70_000);
+  expect(client.hasContinuousLivenessSince(since)).toBe(false);
+  client.ensureConnected({ verify: true, networkRestored: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.hasContinuousLivenessSince(since)).toBe(false);
+  expect(attempts()).toBe(1);
+});
+
+test("Pulse renews on cadence after a lost pong and recovers a background drop before return", async () => {
+  useHeartbeatClock();
+  const first = new FakeDaemon();
+  first.daemonGoesSilent();
+  const { client, attempts } = connectThroughReplacements("pulse-lost-pong", [
+    first,
+    new FakeDaemon(),
+  ]);
+  const ready = client.connect();
+  first.openConnection();
+  await ready;
+  client.setConnectionActivity("background", (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(first.pingTimestamps()).toEqual(["10s", "30s"]);
+  await vi.advanceTimersByTimeAsync(16_999);
+  expect(attempts()).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(attempts()).toBe(2);
+});
+
 test("Pulse moves heartbeat, ping timeout, retry and handshake deadlines while JS timers are paused", async () => {
   useHeartbeatClock();
   const first = new FakeDaemon();
@@ -4142,10 +4247,10 @@ test("Pulse moves heartbeat, ping timeout, retry and handshake deadlines while J
   });
   await runNext(10000);
   await runNext(15000);
-  await runNext(20000);
+  await runNext(5000);
   await runNext(15000);
   expect(first.closesFromClient()).toHaveLength(1);
-  await runNext(15000);
+  await runNext(2000);
   expect(attempts()).toBe(2);
   await runNext(8000);
   expect([...jobs.values()]).toEqual([30000]);
@@ -4276,6 +4381,35 @@ test("a dead socket after a second suspension mid-cycle still gets two fresh win
   expect(first.closesFromClient()).toEqual([{ code: 1001, reason: "Liveness check timed out" }]);
   expect(attempts()).toBe(2);
 });
+
+test.each(["foreground first", "wake ping first", "wake pong first"])(
+  "Pulse after 70s of sleep with %s uses only a live socket",
+  async (order) => {
+    useHeartbeatClock();
+    const first = new FakeDaemon();
+    const second = new FakeDaemon();
+    const { client, attempts } = connectThroughReplacements("wake-order", [first, second]);
+    const ready = client.connect();
+    first.openConnection();
+    await ready;
+    client.setConnectionActivity("background");
+    await vi.advanceTimersByTimeAsync(11_000);
+    await suspendFor(70_000);
+    const alive = order === "wake pong first";
+    if (!alive) first.daemonGoesSilent();
+    if (order !== "foreground first") {
+      client.ensureConnected({ verify: true, networkRestored: true });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    client.setConnectionActivity("foreground");
+    client.ensureConnected({ verify: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts()).toBe(alive ? 1 : 2);
+    expect(first.closesFromClient()).toHaveLength(alive ? 0 : 1);
+    if (!alive) second.openConnection();
+    expect(client.isConnected).toBe(true);
+  },
+);
 
 test("foreground reconnects at once after a suspension well past the daemon socket lease", async () => {
   useHeartbeatClock();
