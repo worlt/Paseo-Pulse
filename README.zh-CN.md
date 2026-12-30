@@ -42,7 +42,7 @@ Paseo 的工作区和 Agent 由运行在电脑或服务器上的 Paseo daemon �
 - 一台正在运行 Paseo daemon 的电脑或服务器，并通过中继或网络连接可达。
 - 手机可以访问主机所需的网络。后台同步和提醒也受 Android 权限与省电策略影响。
 
-当前版本为 `0.21.3-pulse.20`，Android version code 为 `20`，应用包名为 `dev.worlt.paseopulse`。APK 和 SHA-256 校验值见[本次 Release](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.20)。
+当前版本为 `0.21.3-pulse.22`，Android version code 为 `22`，应用包名为 `dev.worlt.paseopulse`。APK 和 SHA-256 校验值见[本次 Release](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.22)。
 
 ## 安装与连接
 
