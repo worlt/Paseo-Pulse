@@ -1,236 +1,105 @@
-<p align="center">
-  <img src="packages/website/public/logo.svg" width="64" height="64" alt="Paseo logo">
-</p>
+<div align="center">
+  <img src="packages/app/pulse/icon.png" alt="Paseo Pulse icon" width="128" height="128" />
+  <h1>Paseo Pulse</h1>
+  <p><strong>An independently maintained Android build of Paseo, focused on mobile sessions, synchronization, and notifications.</strong></p>
+  <p>
+    <img alt="Android API 29 and later" src="https://img.shields.io/badge/Android-API%2029%2B-3DDC84?logo=android&logoColor=white" />
+    <img alt="Android ARM64" src="https://img.shields.io/badge/ABI-arm64--v8a-007396" />
+    <img alt="Paseo core 0.21.3" src="https://img.shields.io/badge/Paseo-core%200.21.3-4158D0" />
+    <img alt="Paseo Pulse AGPL-3.0-only" src="https://img.shields.io/badge/Pulse-AGPL--3.0--only-blue" />
+    <img alt="Paseo upstream Apache-2.0" src="https://img.shields.io/badge/Upstream-Apache--2.0-4A90E2?logo=apache" />
+    <img alt="Latest release" src="https://img.shields.io/github/v/release/worlt/Paseo-Pulse?label=release" />
+  </p>
+  <p><a href="README.zh-CN.md">简体中文</a> · <a href="README.md">English</a></p>
+  <p>
+    <a href="https://github.com/worlt/Paseo-Pulse/releases/latest">Download Android APK</a> ·
+    <a href="https://github.com/getpaseo/paseo">Upstream Paseo project</a>
+  </p>
+</div>
 
-<h1 align="center">Paseo</h1>
+<hr />
 
-<p align="center">
-  <a href="README.md">English</a> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="README.ja.md">日本語</a> ·
-  <a href="README.ko.md">한국어</a>
-</p>
+## Overview
 
-<p align="center">
-  <a href="https://github.com/getpaseo/paseo/stargazers">
-    <img src="https://img.shields.io/github/stars/getpaseo/paseo?style=flat&logo=github" alt="GitHub stars">
-  </a>
-  <a href="https://github.com/getpaseo/paseo/releases">
-    <img src="https://img.shields.io/github/v/release/getpaseo/paseo?style=flat&logo=github" alt="GitHub release">
-  </a>
-  <a href="https://x.com/moboudra">
-    <img src="https://img.shields.io/badge/%40moboudra-555?logo=x" alt="X">
-  </a>
-  <a href="https://discord.gg/jz8T2uahpH">
-    <img src="https://img.shields.io/badge/Discord-555?logo=discord" alt="Discord">
-  </a>
-  <a href="https://www.reddit.com/r/PaseoAI/">
-    <img src="https://img.shields.io/badge/Reddit-555?logo=reddit" alt="Reddit">
-  </a>
-</p>
+Paseo Pulse is a independently maintained Android variant based on the [Paseo](https://github.com/getpaseo/paseo) project. It keeps Paseo's mobile client and adds Android-specific changes for session switching, timeline synchronization, and notification handling. Pulse is distributed as a separate app with its own Android application ID, `dev.worlt.paseopulse`.
 
-<p align="center">One interface for Claude Code, Codex, Copilot, OpenCode, Pi, Antigravity, and Muse Code agents.</p>
+Paseo connects to a Paseo daemon running on a computer or server. The daemon hosts your workspaces and agents. Pulse is the mobile client used to view and interact with that host. Pulse does not include a cloud-hosted daemon, and it does not provide offline push delivery.
 
-<p align="center">
-  <img src="https://paseo.sh/hero-mockup.png" alt="Paseo app screenshot" width="100%">
-</p>
+## What this version includes
 
-<p align="center">
-  <img src="https://paseo.sh/mobile-mockup.png" alt="Paseo mobile app" width="100%">
-</p>
+- Android session-switching and message-subscription improvements.
+- Backoff retries when timeline observation encounters recoverable failures.
+- Notification handling that reduces duplicate alerts while preserving relevant task notifications.
+- A distinct Pulse package identity, so Pulse can be installed separately from the official Paseo Android app. The apps do not share private app data.
+- Separate checks for official Paseo updates and Pulse releases. Pulse checks on app open when enabled and can also be refreshed manually.
+- A confirmed in-app download flow for newer Pulse APKs. Android still requires the user to approve installation.
+- A Pulse-specific brand mark throughout the app, including shared in-app logo surfaces.
 
-Paseo is an open source agentic development environment for desktop, mobile, web, and CLI. Open the desktop app and work: agents, editor, terminals, diffs, pull requests, and a browser in one window. Run many agents at once, each in its own worktree, on one machine or several. The mobile app is the full app, native on iOS and Android.
+## Requirements
 
-- **Parallel agents:** Run many agents at once, each in its own worktree.
-- **Built-in orchestration:** Agents in Paseo can create worktrees, launch other agents, and talk to them, across providers.
-- **Complete development workflow:** Edit files, review diffs, open pull requests, and run terminals, in split panes you arrange how you want.
-- **Self-hosted:** Agents run on your machine with your full dev environment. Use your tools, your configs, and your skills.
-- **Multi-provider:** Claude Code, Codex, Copilot, OpenCode, Pi, Antigravity, and Muse Code through the same interface. Pick the right model for each job.
-- **Voice control:** Dictate tasks or talk through problems in voice mode. Hands-free when you need it.
-- **Cross-device:** iOS, Android, desktop, web, and CLI. Start work at your desk, check in from your phone, script it from the terminal.
-- **Privacy-first:** No telemetry, tracking, or forced login. Remote access uses an optional end-to-end encrypted relay.
+- An Android device with a 64-bit ARM processor (`arm64-v8a`). The published APK is not for x86 or 32-bit ARM devices.
+- Android 10 (API 29) or later. The current release targets Android API 36.
+- A running Paseo daemon on a computer or server, reachable through the relay or a network connection.
+- Network access between the phone and the daemon. Background synchronization and alerts also depend on Android permissions and power-management settings.
 
-[Run parallel tasks in Paseo](https://paseo.sh/docs/parallel-development): start agents in separate worktrees, review their diffs, run each app, and check it in the built-in browser.
+The current release is `0.21.3-pulse.22` with Android version code `22`. Its application ID is `dev.worlt.paseopulse`. The ARM64 APK and SHA-256 checksum are listed on the [v22 release page](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.22).
 
-## Sponsors
+## Install and connect
 
-<!-- Sponsors: one cell per sponsor in the order of packages/website/src/data/sponsors.ts, then "become a sponsor" cells up to three. -->
-<table>
-  <tr valign="top">
-    <td align="center" width="33%"><a href="https://hoplite.sh/?utm_source=paseo&utm_medium=readme&utm_campaign=sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="packages/website/public/sponsors/hoplite-on-dark.svg"><img src="packages/website/public/sponsors/hoplite-on-light.svg" alt="Hoplite" height="56"></picture></a><br><sub>Hoplite runs swarms of coding agents in the cloud.</sub></td>
-    <td align="center" width="33%"><a href="https://encore.dev/?utm_source=paseo&utm_medium=readme&utm_campaign=sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="packages/website/public/sponsors/encore-on-dark.svg"><img src="packages/website/public/sponsors/encore-on-light.svg" alt="Encore" height="56"></picture></a><br><sub>Encore lets AI agents ship to production safely, at scale, in your own cloud.</sub></td>
-    <td align="center" width="33%"><a href="https://logits.com/?utm_source=paseo&utm_medium=readme&utm_campaign=sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="packages/website/public/sponsors/logits-on-dark.svg"><img src="packages/website/public/sponsors/logits-on-light.svg" alt="Logits" height="56"></picture></a><br><sub>Logits is a neolab that trains custom models and offers optimized inference for enterprises.</sub></td>
-  </tr>
-</table>
+1. Open [Releases](https://github.com/worlt/Paseo-Pulse/releases/latest) and download the APK for the latest version.
+2. On Android, allow installation from the source used to open the APK if Android asks, then install it. Review the requested permissions when prompted.
+3. Start Paseo on your computer or server and make sure its daemon is running.
+4. Pair the phone with that host. In Paseo Desktop, open **Settings → your host → Devices → Relay**, enable the relay, and scan its pairing QR code with Pulse. You can also use **Paste pairing link** in Pulse when the host provides a pairing link.
+5. If you use a direct connection instead, add the host in Pulse and enter the daemon address and port. For a Tailscale connection, install and sign in to Tailscale on both devices, then use the host machine's Tailscale IP and the daemon port.
+6. Open the host in Pulse and select a workspace or session.
 
-## Plugins
+The Paseo relay is optional and must be enabled on the host. Paseo documents relay pairing and direct Tailscale connections in its [connectivity guide](https://github.com/getpaseo/paseo/blob/main/public-docs/connectivity.md).
 
-Plugins run on the daemon and show up in every client you connect, with the same UI on desktop, web,
-iOS, and Android. Write a plugin once and it is on your phone.
+## Update checks
 
-- **UI:** screens, sidebar items, workspace panels, Command Center items, slash commands, composer pills, attachment sources, timeline items, themes.
-- **Agent lifecycle:** change configuration, environment, and MCP servers, answer permissions, follow up when a turn ends.
-- **Providers:** add a coding agent as a provider.
+Pulse checks for official Paseo releases and Pulse releases independently. When the Pulse app-open check is enabled, it runs when the app opens. You can also check manually from Settings. Available Pulse APKs can be downloaded from the app, then Android asks you to confirm installation. Update checks need network access and do not run on a daily timer or promise background delivery.
 
-Install from the registry with `paseo plugin add owner/slug`, or from Git or a local directory.
+## Notifications and background behavior
 
-**[Browse plugins](https://paseo.sh/plugins)** · **[Plugin docs](https://paseo.sh/docs/plugins)**
+Pulse can show Android notifications for supported Paseo and plugin events. Grant notification permission when Android requests it. Android versions and manufacturers apply different background restrictions. Battery optimization, revoked permissions, force-stopping the app, lost network access, or a stopped daemon can delay synchronization or prevent notifications from arriving.
 
-Plugins run with access to your daemon machine and inside connected clients; install only code you trust.
+For more reliable background activity, allow notifications and, where appropriate, permit Pulse to run without restrictive battery optimization. The exact setting name and its effect vary by device. These steps cannot guarantee delivery while the device is offline or Android has stopped the app.
 
-## Getting Started
+The optional `paseo-notify` Paseo plugin can provide supported agent-completion notifications. Install and configure it on the Paseo host according to that plugin's instructions if you need those events. Pulse does not require this plugin for ordinary host connections or app use.
 
-Paseo runs a local server called the daemon that manages your coding agents. Clients like the desktop app, mobile app, web app, and CLI connect to it.
+## Network and security notes
 
-### Prerequisites
+- Pairing establishes a trusted relationship with a Paseo host. Only scan a pairing code or open a pairing link from a host you control.
+- Direct local-network connections may use `ws://` without transport encryption. Use direct connections only on networks you trust. For traffic that crosses an untrusted network, use a protected route such as the Paseo relay or a properly configured encrypted connection.
+- Relay traffic uses Paseo's relay security model. Review the [upstream security documentation](https://github.com/getpaseo/paseo/blob/main/SECURITY.md) when choosing a connection method.
+- Do not publish pairing links, credentials, or diagnostic files that contain host addresses.
 
-You need at least one agent CLI installed and configured with your credentials:
+## Upgrade and troubleshooting
 
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-- [Codex](https://github.com/openai/codex)
-- [GitHub Copilot](https://github.com/features/copilot/cli/)
-- [OpenCode](https://github.com/anomalyco/opencode)
-- [Pi](https://pi.dev)
-- [Antigravity](https://paseo.sh/docs/supported-providers/antigravity)
-- [Muse Code](https://paseo.sh/docs/supported-providers/muse-code)
-- [fx](https://paseo.sh/docs/supported-providers/fx)
-- [Hoplite](https://paseo.sh/docs/supported-providers/hoplite)
+Install a newer Pulse APK over the existing Pulse installation to upgrade while retaining its app data. Because Pulse has its own application ID, installing it does not upgrade or replace the official Paseo app, and the two apps do not automatically share private app data. Back up important host and workspace information before major changes.
 
-Paseo also runs Cursor, Gemini CLI, and many other agents. See [Supported providers](https://paseo.sh/docs/supported-providers) for the full list and setup steps.
+If a host does not connect, confirm that the Paseo daemon is running, the phone has network access to it, and the saved address, port, and password are correct. For relay connections, confirm that relay is enabled on the host and pair the device again if the pairing invitation has expired. For direct connections, confirm that both devices can reach one another and that the daemon is listening on the configured address and port.
 
-### Desktop app (recommended)
+If synchronization stops after Pulse is in the background, open the app and check the host connection, Android notification permission, and the device's battery settings. Notifications cannot arrive when the host cannot produce the event or the phone has no connection to the host or relay.
 
-Download it from [paseo.sh/download](https://paseo.sh/download) or the [GitHub releases page](https://github.com/getpaseo/paseo/releases). Open the app and the daemon starts automatically. Nothing else to install.
+## Build from source
 
-To connect from your phone, open **Settings → your host → Pair Device**.
+Pulse is maintained in this repository as an Android variant in the Paseo source tree. The published APK is built for ARM64. With Node.js/npm, the required Android SDK, and the Java version specified by the upstream checkout installed, a developer can generate and build the Pulse variant from PowerShell:
 
-### Server
-
-For a server, a VM, or any machine without the desktop app. Install the CLI and start the daemon:
-
-```bash
-npm install -g @getpaseo/cli
-paseo
+```powershell
+npm ci
+npm run build:app-deps
+cd packages/app
+$env:APP_VARIANT = "pulse"
+npx expo prebuild --platform android --no-install
+cd android
+.\gradlew assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
 ```
 
-Paseo starts, then asks whether to enable the end-to-end encrypted relay for device pairing. If you decline, connect directly over TCP, Tailscale, or another VPN. The desktop, mobile, and web apps connect to this daemon like any other host.
-
-For full setup and configuration, see:
-
-- [Docs](https://paseo.sh/docs)
-- [Connectivity guide](https://paseo.sh/docs/connectivity)
-- [Configuration reference](https://paseo.sh/docs/configuration)
-
-### Docker
-
-Run the Paseo daemon and self-hosted web UI in Docker:
-
-```bash
-docker run -d --name paseo \
-  -p 6767:6767 \
-  -e PASEO_PASSWORD=change-me \
-  -v "$PWD/paseo-home:/home/paseo" \
-  -v "$PWD:/workspace" \
-  ghcr.io/getpaseo/paseo:latest
-```
-
-Open `http://localhost:6767` after it starts. Extend the base image with the agent CLIs you use, then provide credentials through environment variables or the persistent `/home/paseo` volume. See the [Docker documentation](docs/docker.md) for full setup details.
-
-## CLI
-
-Everything you can do in the app, you can do from the terminal.
-
-```bash
-paseo run --provider claude/opus-4.6 "implement user authentication"
-paseo run --provider codex/gpt-5.5 --worktree feature-x "implement feature X"
-
-paseo ls                           # list running agents
-paseo attach abc123                # stream live output
-paseo send abc123 "also add tests" # follow-up task
-
-# run on a remote daemon; --cwd is a path on that host
-paseo run --host workstation.local:6767 --cwd /workspace "run the full test suite"
-```
-
-See the [full CLI reference](https://paseo.sh/docs/cli) for more.
-
-## TypeScript SDK
-
-Build issue integrations, dashboards, and orchestration services with `@getpaseo/client`:
-
-```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
-const agent = await client.agents.create({
-  config: { provider: "codex/gpt-5.5" },
-  cwd: "/Users/me/dev/storefront",
-  prompt: "Review the current diff and name the riskiest change.",
-});
-
-const result = await agent.waitForFinish();
-console.log(result.lastMessage);
-
-await client.close();
-```
-
-See the [SDK quickstart](https://paseo.sh/docs/sdk/quickstart), [recipes](https://paseo.sh/docs/sdk/recipes), and [API reference](https://paseo.sh/docs/sdk/reference).
-
-## Skills
-
-Skills teach your agent to use Paseo to orchestrate other agents.
-
-```bash
-npx skills add getpaseo/paseo
-```
-
-Then use them in any agent conversation:
-
-- `/paseo-handoff` — hand off work between agents. I use this to plan with Claude and then handoff to Codex to implement.
-- `/paseo-advisor` — spin up a single agent as an advisor for a second opinion, without delegating the work itself.
-- `/paseo-committee` — form a committee of two contrasting agents to step back, do root cause analysis, and produce a plan.
-
-## Development
-
-Quick monorepo package map:
-
-- `packages/server`: Paseo daemon (agent process orchestration, WebSocket API, MCP server)
-- `packages/app`: Expo client (iOS, Android, web)
-- `packages/cli`: `paseo` CLI for daemon and agent workflows
-- `packages/desktop`: Electron desktop app
-- `packages/relay`: Relay transport and encryption used by the daemon and clients
-- `packages/website`: Marketing site and documentation (`paseo.sh`)
-
-Common commands:
-
-```bash
-# run all local dev services
-npm run dev
-
-# run individual surfaces
-npm run dev:server
-npm run dev:app
-npm run dev:desktop
-npm run dev:website
-
-# build the server stack
-npm run build:server
-
-# repo-wide checks
-npm run typecheck
-```
-
-## Support Paseo
-
-Paseo is an independent project used by tens of thousands of developers daily, built by one person and funded by the people who use it. Support the work on [GitHub Sponsors](https://github.com/sponsors/boudra). Companies can [sponsor Paseo](https://paseo.sh/sponsor#spot) monthly and have their logo shown at the top of this README and on the paseo.sh homepage and docs.
-
-## Related projects
-
-- [getpaseo/paseo-relay](https://github.com/getpaseo/paseo-relay) — official distributed relay, written in Elixir
-- [paseo-vscode](https://marketplace.visualstudio.com/items?itemName=hinnes.paseo-vscode) — VS Code extension
+The APK is written under `packages/app/android/app/build/outputs/apk/release/`. This is a source build for local testing. It does not contain the private signing key used for the published APK, so Android may refuse to install it over the published app. A compatible upgrade must use the same application ID and signing certificate, with a higher version code. The upstream `npm run build:apk:arm64` command builds Paseo's `production` variant (`sh.paseo`), not Pulse. See [Paseo Android build documentation](https://github.com/getpaseo/paseo/blob/main/docs/android.md) and review the current `pulse/` configuration before building.
 
 ## License
 
-Apache-2.0
+The Paseo Pulse distribution and Pulse-specific contributions are licensed under the **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**. See [`LICENSE`](LICENSE) and the [license scope and notices](LICENSES/README.md). This repository includes code from the Paseo upstream project, whose original Apache-2.0 license and notices are preserved in [`LICENSES/PASEO-APACHE-2.0.txt`](LICENSES/PASEO-APACHE-2.0.txt). Third-party components retain their respective licenses.
+
+Paseo Pulse is independently maintained and is not an official release of the Paseo project.
