@@ -42,7 +42,7 @@ Paseo connects to a Paseo daemon running on a computer or server. The daemon hos
 - A running Paseo daemon on a computer or server, reachable through the relay or a network connection.
 - Network access between the phone and the daemon. Background synchronization and alerts also depend on Android permissions and power-management settings.
 
-The current release is `0.21.3-pulse.22` with Android version code `22`. Its application ID is `dev.worlt.paseopulse`. The ARM64 APK and SHA-256 checksum are listed on the [v22 release page](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.22).
+The current release is `0.21.3-pulse.23` with Android version code `23`. Its application ID is `dev.worlt.paseopulse`. The ARM64 APK and SHA-256 checksum are listed on the [v23 release page](https://github.com/worlt/Paseo-Pulse/releases/tag/v0.21.3-pulse.23).
 
 ## Install and connect
 

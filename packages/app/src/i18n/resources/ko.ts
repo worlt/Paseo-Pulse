@@ -3182,6 +3182,7 @@ export const ko: TranslationResources = {
       offline: "오프라인",
       versionDiffers: "이 기기와 버전이 다릅니다",
       mobileUpdates: {
+        ...en.settings.about.mobileUpdates,
         onOpen: "앱을 열 때 공식 업데이트 확인",
         official: "Official Paseo",
         pulse: "Paseo Pulse",
@@ -3199,11 +3200,8 @@ export const ko: TranslationResources = {
         pulseDownload: "Update",
         pulseDownloading: "Downloading...",
         pulsePromptTitle: "Paseo Pulse update available",
-        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
-        pulsePromptConfirm: "Update now",
         pulsePromptLater: "Later",
         pulsePromptSkip: "Do not remind for this version",
-        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

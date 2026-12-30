@@ -3261,13 +3261,13 @@ export const en = {
     about: {
       title: "About",
       appVersion: "App version",
-      whatsNewHint: "Release notes for every version",
+      whatsNewHint: "Official release notes may include previously loaded entries.",
       thisDevice: "This device",
       connectedHosts: "Connected hosts",
       offline: "Offline",
       versionDiffers: "Version differs from this device",
       mobileUpdates: {
-        onOpen: "Check for official updates on open",
+        onOpen: "Check for Pulse and official updates on open",
         official: "Official Paseo",
         pulse: "Paseo Pulse",
         checking: "Checking for updates...",
@@ -3284,11 +3284,43 @@ export const en = {
         pulseDownload: "Update",
         pulseDownloading: "Downloading...",
         pulsePromptTitle: "Paseo Pulse update available",
-        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
-        pulsePromptConfirm: "Update now",
+        pulsePromptMessage:
+          "Download Pulse {{version}}? Android will ask you to confirm installation after the download.",
+        pulsePromptConfirm: "Download now",
         pulsePromptLater: "Later",
         pulsePromptSkip: "Don't remind for this version",
-        pulseInstallFailedTitle: "Pulse update failed",
+        updateTitle: "Pulse update",
+        connecting: "Connecting to GitHub to download the APK…",
+        retrying: "Connection interrupted. Reconnecting to GitHub…",
+        ready: "Download complete. Open the Android installer to confirm installation.",
+        opened:
+          "Installation requested. Confirm in Android or reopen the installer if it didn't appear.",
+        hide: "Hide and track in About",
+        details: "Details",
+        releasePage: "Open GitHub release",
+        browserFailed: "Couldn't open the release page. Check that a browser is available.",
+        openInstaller: "Open Android installer",
+        errors: {
+          secure:
+            "Couldn't connect securely to GitHub. Switch networks and retry or download from the release page. Nothing was installed.",
+          timeout: "Download timed out. Check your connection and retry. Nothing was installed.",
+          storage: "Not enough storage. Free up space and retry. Nothing was installed.",
+          incomplete:
+            "The download size didn't match the release. Installation stopped. Download again.",
+          download:
+            "Download failed. Retry or download from the GitHub release page. Nothing was installed.",
+          installer:
+            "Downloaded the APK but couldn't open the installer. Check installation permissions or download from the release page.",
+        },
+        checkErrors: {
+          limited: "GitHub's request limit was reached. Refresh later.",
+          blocked: "GitHub denied the release check. Retry later or switch networks.",
+          network:
+            "Couldn't get release information from GitHub. Check your connection and refresh.",
+          timeout: "GitHub release check timed out. Switch networks or refresh later.",
+          invalid: "Couldn't read the GitHub release information. Refresh later.",
+          missingApk: "The latest release has no suitable Android APK yet. Refresh later.",
+        },
         unknownVersion: "Unknown",
       },
       releaseChannel: {

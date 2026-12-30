@@ -11,7 +11,7 @@ Paseo Pulseは、パソコンやサーバーで動作するPaseo daemonに接続
 
 最新のAndroid ARM64 APKは[GitHub Releases](https://github.com/worlt/Paseo-Pulse/releases/latest)から取得できます。インストール後、利用するPaseo daemonに端末をペアリングしてください。daemonが停止中、端末がオフライン、またはAndroidがアプリを停止している場合、同期や通知が遅れることがあります。
 
-現在のリリースは `0.21.3-pulse.22`（Android version code `22`）です。
+現在のリリースは `0.21.3-pulse.23`（Android version code `23`）です。
 
 ## ソースとライセンス
 

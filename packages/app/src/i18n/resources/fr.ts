@@ -3173,6 +3173,7 @@ export const fr: TranslationResources = {
       offline: "Hors ligne",
       versionDiffers: "Version différente de celle de cet appareil",
       mobileUpdates: {
+        ...en.settings.about.mobileUpdates,
         onOpen: "Vérifier la version officielle à l’ouverture",
         official: "Official Paseo",
         pulse: "Paseo Pulse",
@@ -3190,11 +3191,8 @@ export const fr: TranslationResources = {
         pulseDownload: "Update",
         pulseDownloading: "Downloading...",
         pulsePromptTitle: "Paseo Pulse update available",
-        pulsePromptMessage: "Pulse {{version}} is ready to install. Your app data will be kept.",
-        pulsePromptConfirm: "Update now",
         pulsePromptLater: "Later",
         pulsePromptSkip: "Do not remind for this version",
-        pulseInstallFailedTitle: "Pulse update failed",
         unknownVersion: "Unknown",
       },
       releaseChannel: {

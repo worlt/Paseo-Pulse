@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import Constants from "expo-constants";
-import { File, Paths } from "expo-file-system";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Alert } from "react-native";
 import { z } from "zod";
-import { requireOptionalNativeModule } from "expo-modules-core";
 import { isNative } from "@/constants/platform";
 import { isPulseAndroid, isPulseBuild } from "@/constants/build-profile";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -13,13 +11,14 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
+import { downloadPulseUpdate, usePulseDownload } from "./pulse-update-download";
 
 export const MOBILE_UPDATE_DEDUPE_MS = 30_000;
 const OFFICIAL_RELEASE_API_URL = "https://api.github.com/repos/getpaseo/paseo/releases/latest";
 // Paseo Pulse publishes signed APKs as GitHub Releases tagged `v<upstream>-pulse.<versionCode>`.
 export const PULSE_REPOSITORY_URL = "https://github.com/worlt/Paseo-Pulse";
 export const PULSE_RELEASES_URL = `${PULSE_REPOSITORY_URL}/releases`;
-const PULSE_RELEASE_API_URL = "https://api.github.com/repos/worlt/Paseo-Pulse/releases/latest";
+const PULSE_RELEASE_API = "https://api.github.com/repos/worlt/Paseo-Pulse/releases";
 const PULSE_DOWNLOAD_PREFIX = `${PULSE_RELEASES_URL}/download/`;
 const PULSE_TAG_PATTERN = /^v?(\d+\.\d+\.\d+)-pulse\.(\d+)$/;
 
@@ -31,6 +30,8 @@ const GitHubReleaseSchema = z.object({
   assets: z.array(
     z.object({
       name: z.string(),
+      id: z.number().int().positive().optional(),
+      size: z.number().int().nonnegative().optional(),
       browser_download_url: z.string().url(),
     }),
   ),
@@ -54,9 +55,27 @@ export interface PulseRelease {
   buildNumber: number;
   releaseUrl: string;
   apkUrl: string;
+  apkApiUrl?: string;
+  apkSize?: number;
+}
+
+type CheckFailure = "limited" | "blocked" | "network" | "timeout" | "invalid" | "missingApk";
+
+class ReleaseCheckError extends Error {
+  constructor(
+    readonly reason: CheckFailure,
+    message: string = reason,
+  ) {
+    super(message);
+  }
+}
+
+function checkFailure(error: unknown): CheckFailure {
+  return error instanceof ReleaseCheckError ? error.reason : "invalid";
 }
 
 export interface MobileUpdateResult {
+  officialFailure?: CheckFailure;
   /** Null when the official release request failed. */
   official: {
     currentVersion: string | null;
@@ -67,6 +86,7 @@ export interface MobileUpdateResult {
   pulse: {
     currentVersion: string | null;
     status: "current" | "available" | "failed" | "not-applicable";
+    failure?: CheckFailure;
     latest: PulseRelease | null;
   };
 }
@@ -103,7 +123,7 @@ export function parseOfficialRelease(payload: unknown): OfficialRelease {
     return name.includes("android") && name.endsWith(".apk");
   });
   if (!androidAsset) {
-    throw new Error("The latest stable release has no Android APK");
+    throw new ReleaseCheckError("missingApk", "The latest stable release has no Android APK");
   }
 
   return {
@@ -123,7 +143,7 @@ export function parsePulseRelease(payload: unknown): PulseRelease {
   if (!match) {
     throw new Error("The latest Pulse release tag is not a Pulse version");
   }
-  if (!release.html_url.startsWith(`${PULSE_RELEASES_URL}/`)) {
+  if (release.html_url !== `${PULSE_RELEASES_URL}/tag/${release.tag_name}`) {
     throw new Error("The latest Pulse release is outside the Pulse repository");
   }
 
@@ -132,11 +152,13 @@ export function parsePulseRelease(payload: unknown): PulseRelease {
     return (
       name.startsWith("paseo-pulse") &&
       name.endsWith(".apk") &&
-      asset.browser_download_url.startsWith(PULSE_DOWNLOAD_PREFIX)
+      asset.browser_download_url === `${PULSE_DOWNLOAD_PREFIX}${release.tag_name}/${asset.name}` &&
+      /^[a-z0-9._-]+$/.test(name) &&
+      asset.size !== 0
     );
   });
   if (!apk) {
-    throw new Error("The latest Pulse release has no Pulse APK");
+    throw new ReleaseCheckError("missingApk", "The latest Pulse release has no Pulse APK");
   }
 
   return {
@@ -144,6 +166,8 @@ export function parsePulseRelease(payload: unknown): PulseRelease {
     buildNumber: Number(match[2]),
     releaseUrl: release.html_url,
     apkUrl: apk.browser_download_url,
+    apkApiUrl: apk.id && apk.size ? `${PULSE_RELEASE_API}/assets/${apk.id}` : undefined,
+    apkSize: apk.size,
   };
 }
 
@@ -156,7 +180,7 @@ export function parsePulseBuildNumber(version: string | null): number | null {
 
 export function createMobileUpdateChecker({
   fetchRelease,
-  fetchPulseRelease = null,
+  fetchPulseRelease: fetchPulse = null,
   now = Date.now,
   dedupeMs = MOBILE_UPDATE_DEDUPE_MS,
   currentOfficialVersion = resolveAppVersion(),
@@ -186,25 +210,28 @@ export function createMobileUpdateChecker({
     // The official and Pulse channels fail independently, so one outage never hides the other.
     inFlight = Promise.allSettled([
       fetchRelease(),
-      fetchPulseRelease ? fetchPulseRelease() : Promise.resolve(null),
+      fetchPulse ? fetchPulse() : Promise.resolve(null),
     ])
       .then(([officialOutcome, pulseOutcome]) => {
         lastCheckedAt = now();
         const official = officialOutcome.status === "fulfilled" ? officialOutcome.value : null;
         const pulse = pulseOutcome.status === "fulfilled" ? pulseOutcome.value : null;
-        const pulseFailed = pulseOutcome.status === "rejected";
+        const pulseFailure =
+          pulseOutcome.status === "rejected" ? checkFailure(pulseOutcome.reason) : undefined;
         const result = createMobileUpdateResult({
           release: official,
           pulseRelease: pulse,
-          pulseFailed,
+          pulseFailure,
+          officialFailure:
+            officialOutcome.status === "rejected"
+              ? checkFailure(officialOutcome.reason)
+              : undefined,
           currentOfficialVersion,
           currentPulseVersion,
         });
-        const pulseUsable = fetchPulseRelease !== null && !pulseFailed;
+        const pulseUsable = fetchPulse !== null && !pulseFailure;
         if (!official && !pulseUsable) {
-          const reason = officialOutcome.status === "rejected" ? officialOutcome.reason : null;
-          const message = reason instanceof Error ? reason.message : "Update check failed";
-          setState({ status: "error", result, error: message });
+          setState({ status: "error", result, error: result.officialFailure ?? "invalid" });
           return state;
         }
         setState({ status: "ready", result, error: null });
@@ -226,32 +253,46 @@ export function createMobileUpdateChecker({
   };
 }
 
+async function fetchReleaseData(url: string, fetcher: typeof fetch): Promise<unknown> {
+  // An unreachable upstream must not hold the independent Pulse result indefinitely.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetcher(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+    if (
+      response.status === 429 ||
+      (response.status === 403 &&
+        (response.headers.get("x-ratelimit-remaining") === "0" ||
+          response.headers.has("retry-after")))
+    ) {
+      throw new ReleaseCheckError("limited");
+    }
+    if (response.status === 403) throw new ReleaseCheckError("blocked");
+    if (!response.ok) throw new ReleaseCheckError("network");
+    return await response.json();
+  } catch (error) {
+    if (controller.signal.aborted) throw new ReleaseCheckError("timeout");
+    if (error instanceof ReleaseCheckError || error instanceof SyntaxError) throw error;
+    throw new ReleaseCheckError("network");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchOfficialRelease(
   fetcher: typeof fetch = fetch,
 ): Promise<OfficialRelease> {
-  const response = await fetcher(OFFICIAL_RELEASE_API_URL, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`Official release request failed: ${response.status}`);
-  }
-  return parseOfficialRelease(await response.json());
+  return parseOfficialRelease(await fetchReleaseData(OFFICIAL_RELEASE_API_URL, fetcher));
 }
 
 export async function fetchPulseRelease(fetcher: typeof fetch = fetch): Promise<PulseRelease> {
-  const response = await fetcher(PULSE_RELEASE_API_URL, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`Pulse release request failed: ${response.status}`);
-  }
-  return parsePulseRelease(await response.json());
+  return parsePulseRelease(await fetchReleaseData(`${PULSE_RELEASE_API}/latest`, fetcher));
 }
 
 const mobileUpdateChecker = createMobileUpdateChecker({
@@ -286,17 +327,7 @@ export async function confirmPulseUpdate(t: TFunction, release: PulseRelease): P
     cancelLabel: t("settings.about.mobileUpdates.pulsePromptLater"),
   });
   if (!confirmed) return;
-  try {
-    await installPulseUpdate(release);
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : t("settings.about.mobileUpdates.failed");
-    if (isNative) Alert.alert(t("settings.about.mobileUpdates.pulseInstallFailedTitle"), message);
-  }
-}
-
-interface PulsePowerUpdater {
-  installApk(fileUri: string): void;
+  await installPulseUpdate(release);
 }
 
 export async function installPulseUpdate(release: PulseRelease): Promise<void> {
@@ -305,16 +336,7 @@ export async function installPulseUpdate(release: PulseRelease): Promise<void> {
     return;
   }
 
-  const destination = new File(Paths.cache, "paseo-pulse-update.apk");
-  try {
-    const file = await File.downloadFileAsync(release.apkUrl, destination, { idempotent: true });
-    const updater = requireOptionalNativeModule<PulsePowerUpdater>("PulsePower");
-    if (!updater) throw new Error("The Pulse update installer is unavailable in this build");
-    updater.installApk(file.contentUri);
-  } catch (error) {
-    if (destination.exists) destination.delete();
-    throw error;
-  }
+  await downloadPulseUpdate(release);
 }
 
 export type PulseUpdatePromptChoice = "install" | "later" | "skip";
@@ -385,7 +407,7 @@ export function MobileUpdateCheckHost() {
     checkOnOpen(visible, enabled, () => mobileUpdateChecker.check());
   }, [visible, enabled]);
   useEffect(() => {
-    if (!visible || !enabled) return;
+    if (!visible || !enabled || usePulseDownload.getState().open) return;
     const release = shouldPromptPulseUpdate(state, settings.pulseSkippedUpdateBuild);
     if (!release) return;
     void promptPulseUpdate(t, release).then((choice) => {
@@ -393,13 +415,7 @@ export function MobileUpdateCheckHost() {
         return updateSettings({ pulseSkippedUpdateBuild: release.buildNumber });
       }
       if (choice === "install") {
-        return installPulseUpdate(release).catch((error) => {
-          const message =
-            error instanceof Error ? error.message : t("settings.about.mobileUpdates.failed");
-          if (isNative) {
-            Alert.alert(t("settings.about.mobileUpdates.pulseInstallFailedTitle"), message);
-          }
-        });
+        return installPulseUpdate(release);
       }
       return undefined;
     });
@@ -410,12 +426,14 @@ export function MobileUpdateCheckHost() {
 function createMobileUpdateResult(input: {
   release: OfficialRelease | null;
   pulseRelease: PulseRelease | null;
-  pulseFailed: boolean;
+  pulseFailure?: CheckFailure;
+  officialFailure?: CheckFailure;
   currentOfficialVersion: string | null;
   currentPulseVersion: string | null;
 }): MobileUpdateResult {
   const { release } = input;
   return {
+    officialFailure: input.officialFailure,
     official: release
       ? {
           currentVersion: input.currentOfficialVersion,
@@ -429,6 +447,7 @@ function createMobileUpdateResult(input: {
         }
       : null,
     pulse: {
+      failure: input.pulseFailure,
       currentVersion: input.currentPulseVersion,
       status: resolvePulseStatus(input),
       latest: input.pulseRelease,
@@ -438,11 +457,11 @@ function createMobileUpdateResult(input: {
 
 function resolvePulseStatus(input: {
   pulseRelease: PulseRelease | null;
-  pulseFailed: boolean;
+  pulseFailure?: CheckFailure;
   currentPulseVersion: string | null;
 }): MobileUpdateResult["pulse"]["status"] {
   if (!input.currentPulseVersion) return "not-applicable";
-  if (input.pulseFailed) return "failed";
+  if (input.pulseFailure) return "failed";
   if (!input.pulseRelease) return "not-applicable";
   const currentBuild = parsePulseBuildNumber(input.currentPulseVersion);
   if (currentBuild === null) return "available";

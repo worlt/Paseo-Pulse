@@ -169,6 +169,12 @@ import {
   useMobileUpdateState,
   useRefreshMobileUpdates,
 } from "@/updates/mobile-update-source";
+import {
+  isTransferring,
+  pulseTransferLabel,
+  showPulseDownload,
+  usePulseDownload,
+} from "@/updates/pulse-update-download";
 
 // ---------------------------------------------------------------------------
 // View model
@@ -614,19 +620,11 @@ function MobileAppUpdateRow() {
   const refresh = useRefreshMobileUpdates();
   const isChecking = state.status === "checking";
   const official = state.result?.official;
-  const pulse = state.result?.pulse;
-  const pulseRelease = pulse?.status === "available" ? pulse.latest : null;
-  const [isInstallingPulseUpdate, setIsInstallingPulseUpdate] = useState(false);
-
+  const officialHint = getMobileOfficialUpdateHint(t, state);
+  const officialFailed = !isChecking && !!state.result?.officialFailure;
   const handleRefresh = useCallback(() => {
     void refresh();
   }, [refresh]);
-
-  const handlePulseUpdate = useCallback(() => {
-    if (!pulseRelease || isInstallingPulseUpdate) return;
-    setIsInstallingPulseUpdate(true);
-    void confirmPulseUpdate(t, pulseRelease).finally(() => setIsInstallingPulseUpdate(false));
-  }, [isInstallingPulseUpdate, pulseRelease, t]);
 
   return (
     <View style={settingsStyles.rowBorder}>
@@ -639,37 +637,13 @@ function MobileAppUpdateRow() {
           error={failed ? t("settings.notifications.background.failed") : undefined}
         />
       ) : null}
-      {isPulseBuild ? (
-        <SettingsRow
-          label={t("settings.about.mobileUpdates.pulse")}
-          hint={getMobilePulseUpdateHint(t, state)}
-        >
-          <View style={styles.aboutUpdateActions}>
-            {pulseRelease ? (
-              <Button
-                variant="default"
-                onPress={handlePulseUpdate}
-                disabled={isInstallingPulseUpdate}
-                testID="settings-pulse-update-download"
-              >
-                {isInstallingPulseUpdate
-                  ? t("settings.about.mobileUpdates.pulseDownloading")
-                  : t("settings.about.mobileUpdates.pulseDownload")}
-              </Button>
-            ) : null}
-            <Text style={styles.aboutValue}>
-              {pulse?.currentVersion
-                ? formatVersionWithPrefix(pulse.currentVersion)
-                : t("settings.about.mobileUpdates.unknownVersion")}
-            </Text>
-          </View>
-        </SettingsRow>
-      ) : null}
+      {isPulseBuild ? <PulseAppUpdateRow /> : null}
       <View style={isPulseBuild ? settingsStyles.rowBorder : undefined}>
         <SettingsRow
           // The Pulse brand post-processor would turn "Official Paseo" into "Official Paseo Pulse".
           label={t("settings.about.mobileUpdates.official", { postProcess: [] })}
-          hint={getMobileOfficialUpdateHint(t, state)}
+          hint={officialFailed ? undefined : officialHint}
+          error={officialFailed ? officialHint : undefined}
         >
           <View style={styles.aboutUpdateActions}>
             <Button
@@ -694,12 +668,69 @@ function MobileAppUpdateRow() {
   );
 }
 
+function PulseAppUpdateRow() {
+  const { t } = useTranslation();
+  const state = useMobileUpdateState();
+  const isChecking = state.status === "checking";
+  const pulse = state.result?.pulse;
+  const pulseRelease = pulse?.status === "available" ? pulse.latest : null;
+  const transfer = usePulseDownload((download) => download.task);
+  const showTransfer =
+    transfer &&
+    (isTransferring(transfer) ||
+      !pulseRelease ||
+      transfer.release.buildNumber === pulseRelease.buildNumber);
+  const pulseHint = showTransfer
+    ? pulseTransferLabel(t, transfer)
+    : getMobilePulseUpdateHint(t, state);
+  const pulseFailed = showTransfer ? transfer.status === "failed" : !isChecking && !!pulse?.failure;
+  const [confirming, setConfirming] = useState(false);
+
+  const handlePulseUpdate = useCallback(() => {
+    if (showTransfer) return showPulseDownload();
+    if (!pulseRelease || confirming) return;
+    setConfirming(true);
+    void confirmPulseUpdate(t, pulseRelease).finally(() => setConfirming(false));
+  }, [showTransfer, confirming, pulseRelease, t]);
+
+  return (
+    <SettingsRow
+      label={t("settings.about.mobileUpdates.pulse")}
+      hint={pulseFailed ? undefined : pulseHint}
+      error={pulseFailed ? pulseHint : undefined}
+    >
+      <View style={styles.aboutUpdateActions}>
+        {pulseRelease || showTransfer ? (
+          <Button
+            variant="default"
+            onPress={handlePulseUpdate}
+            disabled={confirming}
+            testID="settings-pulse-update-download"
+          >
+            {showTransfer
+              ? t("settings.about.mobileUpdates.details")
+              : t("settings.about.mobileUpdates.pulseDownload")}
+          </Button>
+        ) : null}
+        <Text style={styles.aboutValue}>
+          {pulse?.currentVersion
+            ? formatVersionWithPrefix(pulse.currentVersion)
+            : t("settings.about.mobileUpdates.unknownVersion")}
+        </Text>
+      </View>
+    </SettingsRow>
+  );
+}
+
 function getMobileOfficialUpdateHint(
   t: TFunction,
   state: ReturnType<typeof useMobileUpdateState>,
 ): string {
   const noBrand = { postProcess: [] };
   if (state.status === "checking") return t("settings.about.mobileUpdates.checking");
+  if (state.result?.officialFailure) {
+    return t(`settings.about.mobileUpdates.checkErrors.${state.result.officialFailure}`);
+  }
   const official = state.result?.official;
   if (state.status === "error" || (state.result && !official)) {
     return t("settings.about.mobileUpdates.failed");
@@ -721,6 +752,7 @@ function getMobilePulseUpdateHint(
   if (state.status === "checking") return t("settings.about.mobileUpdates.checking");
   const pulse = state.result?.pulse;
   if (!pulse) return t("settings.about.mobileUpdates.notChecked");
+  if (pulse.failure) return t(`settings.about.mobileUpdates.checkErrors.${pulse.failure}`);
   if (pulse.status === "available" && pulse.latest) {
     return t("settings.about.mobileUpdates.pulseAvailable", {
       version: formatVersionWithPrefix(pulse.latest.version),

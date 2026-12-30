@@ -11,7 +11,7 @@ Paseo Pulse는 PC나 서버에서 실행 중인 Paseo daemon에 연결해 모바
 
 최신 Android ARM64 APK는 [GitHub Releases](https://github.com/worlt/Paseo-Pulse/releases/latest)에서 받을 수 있습니다. 설치 후 사용할 Paseo daemon에 기기를 페어링하세요. daemon이 중지되었거나 기기가 오프라인이거나 Android가 앱을 중지하면 동기화와 알림이 지연될 수 있습니다.
 
-현재 릴리스는 `0.21.3-pulse.22`이며 Android version code는 `22`입니다.
+현재 릴리스는 `0.21.3-pulse.23`이며 Android version code는 `23`입니다.
 
 ## 소스와 라이선스
 

@@ -24,6 +24,7 @@ internal fun limited(context: Context): Boolean {
 }
 
 class PulsePowerModule : Module() {
+  private val updateNotification = PulseUpdateNotification()
   private val main = Handler(Looper.getMainLooper())
   @Volatile private var owned: SyncRequest? = null
   private var observing: Context? = null
@@ -138,6 +139,13 @@ class PulsePowerModule : Module() {
       }
     }
     Function("stopKeepAlive") { stopKeepAlive() }
+    Function("updateApkNotification") { title: String, message: String, percent: Int, ongoing: Boolean ->
+      appContext.reactContext?.let {
+        // Notifications can be denied independently of downloading or installing an APK.
+        runCatching { updateNotification.update(it, title, message, percent, ongoing) }
+      }
+      Unit
+    }
     // Open an APK downloaded by expo-file-system. The FileProvider URI needs an explicit
     // read grant or Android's package installer cannot access the cached file.
     Function("installApk") { fileUri: String ->
@@ -172,6 +180,7 @@ class PulsePowerModule : Module() {
     OnStopObserving { stop() }
     OnDestroy {
       stop()
+      appContext.reactContext?.let { runCatching { updateNotification.update(it, "", "", -1, false) } }
       // A torn-down JS runtime cannot use the connection this service keeps alive.
       stopKeepAlive()
     }

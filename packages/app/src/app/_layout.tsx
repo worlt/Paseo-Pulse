@@ -131,6 +131,7 @@ import { useOpenProject } from "@/hooks/use-open-project";
 import { isPulseAndroid } from "@/constants/build-profile";
 import { PulseBackgroundSettings } from "@/runtime/pulse-background-settings";
 import { MobileUpdateCheckHost } from "@/updates/mobile-update-source";
+import { PulseUpdateDialog } from "@/updates/pulse-update-dialog";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useOpenAgentListGesture } from "@/mobile-panels/gestures";
 import { MobilePanelsProvider, useIsMobilePanelActive } from "@/mobile-panels/provider";
@@ -912,6 +913,7 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
     <HostRuntimeBootstrapProvider>
       {isPulseAndroid ? <PulseBackgroundSettings /> : null}
       {!isElectronRuntime() ? <MobileUpdateCheckHost /> : null}
+      {isPulseAndroid ? <PulseUpdateDialog /> : null}
       <NotificationOpenBridge />
       <SidebarCalloutProvider>
         <ProvidersWrapper>{children}</ProvidersWrapper>
